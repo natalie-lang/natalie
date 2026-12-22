@@ -1490,8 +1490,8 @@ unsafe extern "C" fn nat_llvm_send_checked_cached(
 ///
 /// # Safety
 ///
-/// `array` is an Array unless `forwarded` is the frame's arguments, the
-/// strings are NUL-terminated, and `payload` is writable.
+/// `array` holds any arguments preceding the optional forwarded frame,
+/// the strings are NUL-terminated, and `payload` is writable.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     env: crate::env::EnvRef,
@@ -1513,8 +1513,8 @@ unsafe extern "C" fn nat_llvm_send_dynamic_checked(
     let (source, keywords) = if forwarded.is_null() {
         (crate::args::ArgsSource::array(array), keywords)
     } else {
-        let (start, len, has_keywords) = unsafe { (*forwarded).cursor.window() };
-        (crate::args::ArgsSource::stack(start, len), i32::from(has_keywords))
+        let (source, has_keywords) = crate::args::ArgsSource::forwarded(unsafe { &*forwarded }, array);
+        (source, i32::from(has_keywords))
     };
     unsafe {
         compiled_send(
@@ -2392,7 +2392,8 @@ pub(crate) fn call_super(
 }
 
 /// `super(args)`, `super(*args)`, or a zsuper forwarding the method's own
-/// arguments (`forwarded`).
+/// arguments (`forwarded`). Keyword mode 3 is explicit `super(...)`,
+/// possibly with an array of arguments before the remaining frame arguments.
 ///
 /// # Safety
 ///
@@ -2416,8 +2417,12 @@ unsafe extern "C" fn nat_llvm_super_checked(
             let block = if with_block != 0 { block_from_value(env, block)? } else { default_block };
             let frame = if !forwarded.is_null() {
                 let forwarded = unsafe { &*forwarded };
-                let has_keywords = forwarded.cursor.window().2;
-                let source = crate::args::ArgsSource::stack(forwarded.original_start, forwarded.original_size);
+                let (source, has_keywords) = if keywords == 3 {
+                    crate::args::ArgsSource::forwarded(forwarded, array)
+                } else {
+                    let has_keywords = forwarded.cursor.window().2;
+                    (crate::args::ArgsSource::stack(forwarded.original_start, forwarded.original_size), has_keywords)
+                };
                 crate::args::Args::push(source, has_keywords)?
             } else if array.is_nil() {
                 // A zsuper outside a method has no arguments to forward.

@@ -361,6 +361,7 @@ pub(crate) enum ArgsSource<'a> {
     Values(&'a [Value]),
     Array { array: Value, count: usize },
     Stack { offset: usize, count: usize, prefix: Option<Value> },
+    ArrayThenStack { array: Value, offset: usize, count: usize },
 }
 
 impl<'a> ArgsSource<'a> {
@@ -371,6 +372,12 @@ impl<'a> ArgsSource<'a> {
 
     pub(crate) fn stack(offset: usize, count: usize) -> Self {
         Self::Stack { offset, count, prefix: None }
+    }
+
+    pub(crate) fn forwarded(args: &NativeArgs, prefix: Value) -> (Self, bool) {
+        let (offset, count, has_keywords) = args.window();
+        let source = if prefix.is_nil() { Self::stack(offset, count) } else { Self::ArrayThenStack { array: prefix, offset, count } };
+        (source, has_keywords)
     }
 }
 
@@ -437,6 +444,15 @@ impl Args {
                     }
                     stack.append_from(None, offset, count);
                     stack.len().wrapping_sub(start)
+                })
+            }
+            ArgsSource::ArrayThenStack { array, offset, count } => {
+                if let Some(array) = Gc::<ArrayObject>::from_value(array) {
+                    array.push_arguments(usize::MAX);
+                }
+                crate::thread_object::edit_arguments(thread, || unsafe {
+                    (*stack).append_from(None, offset, count);
+                    (*stack).len().wrapping_sub(start)
                 })
             }
             _ => 0,

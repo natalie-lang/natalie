@@ -144,6 +144,29 @@ describe 'method' do
     r.should == nil
   end
 
+  it 'evaluates a conditional block argument after the positional arguments' do
+    events = []
+    callback = -> { events << :callback }
+    receiver =
+      lambda do |arg, &block|
+        block.call
+        arg
+      end
+
+    result =
+      receiver.call(
+        events << :argument,
+        &(
+          if events == [:argument]
+            events << :block_argument
+            callback
+          end
+        )
+      )
+    result.should.equal?(events)
+    events.should == %i[argument block_argument callback]
+  end
+
   it 'returns true if a block was passed to the method' do
     block_given_test_foo.should == nil
     block_given_test_foo { 1 }.should == 1
@@ -715,6 +738,37 @@ describe 'method with keyword args' do
       -> { nil.not_a_method }.should raise_error(NoMethodError, "undefined method 'not_a_method' for nil")
       -> { not_a_method() }.should raise_error(NoMethodError, "undefined method 'not_a_method' for main")
     end
+  end
+end
+
+class ForwardingParent
+  def forward(*args, **keywords, &block)
+    [args, keywords, block&.call]
+  end
+end
+
+class ForwardingChild < ForwardingParent
+  def forward(leading = :default, ...)
+    super(leading, *[:extra], ...)
+  end
+
+  def delegate(receiver, ...)
+    receiver&.forward(:extra, ...)
+  end
+end
+
+describe 'forwarding with leading arguments' do
+  it 'prepends explicit and splatted arguments to the remaining super arguments' do
+    ForwardingChild.new.forward(:first, :last, flag: true) { :block }.should ==
+      [%i[first extra last], { flag: true }, :block]
+    ForwardingChild.new.forward(flag: true).should == [%i[default extra], { flag: true }, nil]
+  end
+
+  it 'keeps a positional hash positional and forwards the block through a safe call' do
+    receiver = ForwardingParent.new
+    child = ForwardingChild.new
+    child.delegate(receiver, { flag: true }) { :block }.should == [[:extra, { flag: true }], {}, :block]
+    child.delegate(nil, flag: true) { raise 'unexpected block call' }.should == nil
   end
 end
 

@@ -509,47 +509,21 @@ module Natalie
         instructions
       end
 
-      def transform_call_args(args, with_block:, instructions: [])
-        if args.size == 1 && args.first.type == :forwarding_arguments_node && !with_block
-          instructions.unshift(PushBlockInstruction.new)
-          with_block = true
-        end
-
-        if args.any? { |a| a.type == :splat_node }
+      def transform_call_args(args, instructions:)
+        forward_args = args.last&.type == :forwarding_arguments_node
+        args = args[0...-1] if forward_args
+        args_array = forward_args ? args.any? : args.any? { |arg| arg.type == :splat_node }
+        if args_array
           instructions << transform_array_elements_with_splat(args)
-          return(
-            {
-              with_block_pass: !!with_block,
-              args_array_on_stack: true,
-              has_keyword_hash: args.last&.type == :keyword_hash_node,
-            }
-          )
+        elsif !forward_args
+          args.each { |arg| instructions << transform_expression(arg, used: true) }
         end
-
-        # special ... syntax
-        if args.size == 1 && args.first.type == :forwarding_arguments_node
-          return(
-            {
-              instructions: instructions,
-              with_block_pass: !!with_block,
-              args_array_on_stack: false,
-              has_keyword_hash: false,
-              forward_args: true,
-            }
-          )
-        end
-
-        args.each { |arg| instructions << transform_expression(arg, used: true) }
-
-        has_keyword_hash = args.last&.type == :keyword_hash_node
-
-        instructions << PushArgcInstruction.new(args.size)
 
         {
-          instructions: instructions,
-          with_block_pass: !!with_block,
-          args_array_on_stack: false,
-          has_keyword_hash: has_keyword_hash,
+          argc: (args.size unless args_array || forward_args),
+          args_array_on_stack: args_array,
+          has_keyword_hash: args.last&.type == :keyword_hash_node,
+          forward_args: forward_args,
         }
       end
 
@@ -597,7 +571,7 @@ module Natalie
         end
 
         # foo(...) block handling
-        if args.size == 1 && args.first.type == :forwarding_arguments_node && !with_block
+        if args.last&.type == :forwarding_arguments_node && !with_block
           instructions << PushBlockInstruction.new
           with_block = true
         end
@@ -635,23 +609,23 @@ module Natalie
           instructions << ElseInstruction.new(:if)
         end
 
-        call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
-        with_block ||= call_args.fetch(:with_block_pass)
+        call_args = transform_call_args(args, instructions:)
 
         if late_block
           count =
-            if call_args[:forward_args]
-              1 # receiver
-            elsif call_args.fetch(:args_array_on_stack)
+            if call_args.fetch(:args_array_on_stack)
               2 # receiver and argument array
+            elsif call_args[:forward_args]
+              1 # receiver
             else
-              args.size + 2 # receiver, arguments, and static argc
+              args.size + 1 # receiver and arguments
             end
           instructions << SnapshotInstruction.new(count)
           instructions << transform_expression(node.block, used: true)
           count.times { instructions << MoveRelInstruction.new(count) }
         end
 
+        instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
         instructions << SendInstruction.new(
           message,
           args_array_on_stack: call_args.fetch(:args_array_on_stack),
@@ -1504,7 +1478,7 @@ module Natalie
         instructions = []
 
         # special ... syntax
-        if node.is_a?(Prism::ParametersNode) && node.requireds.empty? &&
+        if node.is_a?(Prism::ParametersNode) && node.requireds.empty? && node.optionals.empty? &&
              node.keyword_rest.is_a?(Prism::ForwardingParameterNode)
           # nothing to do
           return []
@@ -1626,17 +1600,19 @@ module Natalie
 
         instructions << PushSelfInstruction.new
         if (args = zsuper_arguments(node.location))
-          call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
+          call_args = transform_call_args(args, instructions:)
+          instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
           instructions << SuperInstruction.new(
             args_array_on_stack: call_args.fetch(:args_array_on_stack),
             with_block: with_block,
             literal_block: literal_block,
             has_keyword_hash: call_args.fetch(:has_keyword_hash),
+            forward_args: (:remaining if call_args[:forward_args]),
           )
         else
           instructions << SuperInstruction.new(
-            forward_args: true,
-            args_array_on_stack: true,
+            forward_args: :all,
+            args_array_on_stack: false,
             with_block:,
             literal_block:,
           )
@@ -1655,8 +1631,8 @@ module Natalie
 
       # A bare `super` passes the current values of the method's parameters.
       # Returns the arguments that do that, or nil to forward the original
-      # arguments (outside a method, in a define_method body, for destructured
-      # parameters, or `...`).
+      # arguments (outside a method, in a define_method body, or for
+      # destructured parameters).
       def zsuper_arguments(location)
         parameters = @def_parameters_stack&.last
         return nil if parameters.nil? || parameters == :forward
@@ -1688,7 +1664,7 @@ module Natalie
           name = parameters.keyword_rest.name
           keywords << Prism::AssocSplatNode.new(nil, nil, location, 0, name && read.(name), nil)
         when Prism::ForwardingParameterNode
-          return nil
+          args << Prism::ForwardingArgumentsNode.new(nil, nil, location, 0)
         end
         args << Prism::KeywordHashNode.new(nil, nil, location, 0, keywords) if keywords.any?
         args
@@ -2937,13 +2913,14 @@ module Natalie
         instructions << PushSelfInstruction.new
 
         args = node.arguments&.arguments || []
-        call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
+        call_args = transform_call_args(args, instructions:)
+        instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
         instructions << SuperInstruction.new(
           args_array_on_stack: call_args.fetch(:args_array_on_stack),
           with_block: with_block,
           literal_block: literal_block,
           has_keyword_hash: call_args.fetch(:has_keyword_hash),
-          forward_args: call_args.fetch(:forward_args, false),
+          forward_args: (:remaining if call_args[:forward_args]),
         )
 
         instructions << PopInstruction.new unless used
