@@ -242,7 +242,7 @@ describe "Process.spawn" do
 
   platform_is_not :windows do
     it "uses the passed env['PATH'] to search the executable" do
-      NATFIXME 'uses the passed env[\'PATH\'] to search the executable', exception: ArgumentError, message: 'unsupported spawn option' do
+      NATFIXME 'spawn searches the parent PATH for executables', exception: Errno::ENOENT do
         dir = tmp("spawn_path_dir")
         mkdir_p dir
         begin
@@ -560,17 +560,13 @@ describe "Process.spawn" do
   end
 
   it "redirects STDOUT to the given file if out: String" do
-    NATFIXME 'redirects STDOUT to the given file if out: String', exception: ArgumentError, message: 'unsupported spawn option' do
-      Process.wait Process.spawn("echo glark", out: @name)
-      File.read(@name).should == "glark\n"
-    end
+    Process.wait Process.spawn("echo glark", out: @name)
+    File.read(@name).should == "glark\n"
   end
 
   it "redirects STDOUT to the given file if out: [String name, String mode]" do
-    NATFIXME 'redirects STDOUT to the given file if out: [String name, String mode]', exception: ArgumentError, message: 'unsupported spawn option' do
-      Process.wait Process.spawn("echo glark", out: [@name, 'w'])
-      File.read(@name).should == "glark\n"
-    end
+    Process.wait Process.spawn("echo glark", out: [@name, 'w'])
+    File.read(@name).should == "glark\n"
   end
 
   it "redirects STDERR to the given file descriptor if err: Integer" do
@@ -590,10 +586,8 @@ describe "Process.spawn" do
   end
 
   it "redirects STDERR to the given file if err: String" do
-    NATFIXME 'redirects STDERR to the given file if err: String', exception: ArgumentError, message: 'unsupported spawn option' do
-      Process.wait Process.spawn("echo glark>&2", err: @name)
-      File.read(@name).should == "glark\n"
-    end
+    Process.wait Process.spawn("echo glark>&2", err: @name)
+    File.read(@name).should == "glark\n"
   end
 
   it "redirects STDERR to child STDOUT if :err => [:child, :out]" do
@@ -625,11 +619,9 @@ describe "Process.spawn" do
   end
 
   it "redirects both STDERR and STDOUT at the time to the given name" do
-    NATFIXME 'redirects both STDERR and STDOUT at the time to the given name', exception: ArgumentError, message: 'unsupported spawn option' do
-      touch @name
-      Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"), [:out, :err] => @name)
-      File.read(@name).should == "glarkbang"
-    end
+    touch @name
+    Process.wait Process.spawn(ruby_cmd("print(:glark); STDOUT.flush; STDERR.print(:bang)"), [:out, :err] => @name)
+    File.read(@name).should == "glarkbang"
   end
 
   platform_is_not :windows, :android do

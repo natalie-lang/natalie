@@ -1,6 +1,27 @@
 require_relative '../spec_helper'
+require 'tmpdir'
 
 describe 'Process' do
+  describe '.spawn' do
+    it 'appends both output streams to one file relative to the child directory' do
+      Dir.mktmpdir('natalie-spawn') do |directory|
+        log = File.join(directory, 'spawn.log')
+        File.write(log, 'prefix')
+        pid =
+          Process.spawn(
+            '/bin/sh',
+            '-c',
+            'printf out; printf err >&2',
+            %i[out err] => %w[spawn.log a],
+            :chdir => directory,
+          )
+        Process.wait(pid)
+        $?.success?.should == true
+        File.read(log).should == 'prefixouterr'
+      end
+    end
+  end
+
   describe '.setproctitle' do
     it 'returns the converted title without changing the program name, arguments or environment' do
       original = [$0.dup, ARGV.map(&:dup), ENV.to_h]

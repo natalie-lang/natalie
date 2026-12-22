@@ -164,14 +164,30 @@ struct spawn_redirect {
     int destination;
 };
 
+struct spawn_file_action {
+    const char *path;
+    const int *descriptors;
+    size_t count;
+    int flags;
+    unsigned int permissions;
+};
+
 // The child expects blocking standard streams. The flags belong to the
 // open file descriptions, so clearing them through the parent's sources
 // has the same effect as clearing them after dup2 in the child.
-static void spawn_clear_nonblock(const struct spawn_redirect *redirects, size_t count) {
+static void spawn_clear_nonblock(const struct spawn_redirect *redirects, size_t count,
+    const struct spawn_file_action *files, size_t file_count) {
     int sources[] = { STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO };
     for (size_t i = 0; i < count; i++) {
         if (redirects[i].destination <= STDERR_FILENO)
             sources[redirects[i].destination] = redirects[i].source;
+    }
+    for (size_t i = 0; i < file_count; i++) {
+        for (size_t j = 0; j < files[i].count; j++) {
+            int destination = files[i].descriptors[j];
+            if (destination <= STDERR_FILENO)
+                sources[destination] = -1;
+        }
     }
     for (int stream = STDIN_FILENO; stream <= STDERR_FILENO; stream++) {
         int fd = sources[stream];
@@ -197,9 +213,10 @@ int nat_spawn_directory_errno(const char *directory) {
 }
 
 int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const envp[],
-    const char *directory, const struct spawn_redirect *redirects, size_t count) {
-    if (count == 0 && directory == NULL) {
-        spawn_clear_nonblock(redirects, count);
+    const char *directory, const struct spawn_redirect *redirects, size_t count,
+    const struct spawn_file_action *files, size_t file_count) {
+    if (count == 0 && file_count == 0 && directory == NULL) {
+        spawn_clear_nonblock(redirects, count, files, file_count);
         return posix_spawnp(pid, file, NULL, NULL, argv, envp);
     }
 
@@ -266,8 +283,18 @@ int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const env
             error = posix_spawn_file_actions_adddup2(&actions, source, destination);
     }
 
+    // Open each file once in the child so a descriptor group shares its
+    // offset and relative paths use the child's working directory.
+    for (size_t i = 0; i < file_count && error == 0; i++) {
+        const struct spawn_file_action *action = &files[i];
+        int first = action->descriptors[0];
+        error = posix_spawn_file_actions_addopen(&actions, first, action->path, action->flags, (mode_t)action->permissions);
+        for (size_t j = 1; j < action->count && error == 0; j++)
+            error = posix_spawn_file_actions_adddup2(&actions, first, action->descriptors[j]);
+    }
+
     if (error == 0) {
-        spawn_clear_nonblock(redirects, count);
+        spawn_clear_nonblock(redirects, count, files, file_count);
         error = posix_spawnp(pid, file, &actions, NULL, argv, envp);
     }
     posix_spawn_file_actions_destroy(&actions);
