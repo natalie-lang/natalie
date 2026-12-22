@@ -564,7 +564,7 @@ DEFAULT_GEMS = {
     ),
 }.merge(
   {
-    'net-http' => %w[net/http net/http.rb],
+    'net-http' => %w[net/http net/http.rb net/https.rb],
     'net-protocol' => %w[net/protocol.rb],
     'English' => %w[English.rb],
     'delegate' => %w[delegate.rb],
