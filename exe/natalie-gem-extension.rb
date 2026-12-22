@@ -24,7 +24,7 @@ module NatalieGemExtension
     )
       flags =
         if RUBY_ENGINE == 'natalie'
-          ['--disable-gems']
+          %w[-r rubygems/natalie_executable]
         else
           ['-r', File.expand_path('natalie-gem-mkmf.rb', __dir__)]
         end

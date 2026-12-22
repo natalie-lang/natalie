@@ -39,6 +39,7 @@ module RbConfig
     'EXEEXT' => (RUBY_PLATFORM.include?('msys') ? '.exe' : ''),
     'DLEXT' => (darwin ? 'bundle' : 'so'),
     'SOEXT' => (darwin ? 'dylib' : 'so'),
+    'LIBEXT' => 'a',
     'ENABLE_SHARED' => 'no',
     'LIBRUBY' => 'libnatalie.a',
     'LIBPATHENV' => (darwin ? 'DYLD_LIBRARY_PATH' : 'LD_LIBRARY_PATH'),
