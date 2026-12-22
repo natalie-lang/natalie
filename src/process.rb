@@ -217,8 +217,10 @@ module Process
     waiter
   end
 
+  def self._fork = rust_call!('nat_rust_process_fork')
+
   def fork
-    pid = rust_call!('nat_rust_process_fork')
+    pid = Process._fork
     return pid unless pid.zero?
     return nil unless block_given?
     yield
