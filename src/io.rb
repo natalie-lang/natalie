@@ -189,12 +189,27 @@ class IO
       skip_leading_newlines = true
     end
 
-    buf = String.new('', encoding: Encoding.default_external)
+    buf = ''.b
+    binary_separator = sep&.b
     get_bytes =
       lambda do |size|
-        buf << read(1024) while !eof? && buf.bytesize < size
-        return nil if eof? && buf.empty?
-        buf.byteslice(0, size).force_encoding(Encoding.default_external)
+        if size
+          buf << read(1024) while buf.bytesize < size && !eof?
+        else
+          offset = 0
+          loop do
+            if (index = buf.index(binary_separator, offset))
+              size = index + binary_separator.bytesize
+              break
+            end
+            break if eof?
+            # A delimiter can start at the end of one read and finish in the next.
+            offset = [buf.bytesize - binary_separator.bytesize + 1, 0].max
+            buf << read(1024)
+          end
+        end
+        return nil if buf.empty? && eof?
+        buf.byteslice(0, size || buf.bytesize).force_encoding(Encoding.default_external)
       end
     advance =
       lambda do |size|
@@ -207,10 +222,10 @@ class IO
 
     $. = 0
     loop do
-      line = get_bytes.(limit || 1024)
+      line = get_bytes.(limit)
       break unless line
       tries = 0
-      until line.valid_encoding? || tries >= 4
+      while limit && !line.valid_encoding? && tries < 4
         tries += 1
         line = get_bytes.(limit + tries)
       end
