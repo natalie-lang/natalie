@@ -3,6 +3,7 @@
 
 #include "../../natalie_c_extension.h"
 #include "ruby/config.h"
+#include "ruby/st.h"
 #include <assert.h>
 #include <ctype.h>
 #include <errno.h>
@@ -63,9 +64,11 @@ ID rb_intern(const char *name);
 const char *rb_id2name(ID id);
 #define rb_intern_const(name) rb_intern(name)
 #define RUBY_CONST_ID(identifier, name) ((identifier) = rb_intern_const(name))
+#define CONST_ID(identifier, name) RUBY_CONST_ID(identifier, name)
 VALUE rb_require(const char *feature);
 void rb_define_method(VALUE owner, const char *name, void *function, int arity);
 void rb_define_private_method(VALUE owner, const char *name, void *function, int arity);
+void rb_define_protected_method(VALUE owner, const char *name, void *function, int arity);
 void rb_define_singleton_method(VALUE owner, const char *name, void *function, int arity);
 
 static inline void rb_define_module_function(VALUE owner, const char *name, void *function, int arity) {
@@ -76,6 +79,7 @@ static inline void rb_define_module_function(VALUE owner, const char *name, void
 #ifdef __cplusplus
 #define rb_define_method(owner, name, function, arity) rb_define_method(owner, name, reinterpret_cast<void *>(function), arity)
 #define rb_define_private_method(owner, name, function, arity) rb_define_private_method(owner, name, reinterpret_cast<void *>(function), arity)
+#define rb_define_protected_method(owner, name, function, arity) rb_define_protected_method(owner, name, reinterpret_cast<void *>(function), arity)
 #define rb_define_singleton_method(owner, name, function, arity) rb_define_singleton_method(owner, name, reinterpret_cast<void *>(function), arity)
 #define rb_define_module_function(owner, name, function, arity) rb_define_module_function(owner, name, reinterpret_cast<void *>(function), arity)
 #endif
@@ -186,6 +190,7 @@ int rb_type(VALUE value);
 #define RB_FLONUM_P(value) 0
 #define RB_SPECIAL_CONST_P(value) (RB_FIXNUM_P(value) || (value) <= Qtrue)
 #define FIX2LONG(value) (((int64_t)(value)) >> 1)
+#define RB_FIX2LONG(value) FIX2LONG(value)
 #define FIX2INT(value) ((int)FIX2LONG(value))
 #define LONG2FIX(value) ((((VALUE)(value)) << 1) | 1)
 #define LONG2NUM(value) nat_c_signed(value)
@@ -193,6 +198,7 @@ int rb_type(VALUE value);
 #define LL2NUM(value) nat_c_signed(value)
 #define ULL2NUM(value) nat_c_unsigned(value)
 #define NUM2LONG(value) nat_c_to_long(value)
+#define RB_NUM2LONG(value) NUM2LONG(value)
 #define NUM2ULONG(value) rb_num2ulong(value)
 #define NUM2UINT(value) rb_num2uint(value)
 #define NUM2LL(value) ((long long)nat_c_to_long(value))
@@ -266,6 +272,7 @@ int rb_integer_pack(VALUE value, void *words, size_t word_count, size_t word_siz
 
 VALUE nat_c_core_class(const char *name);
 #define rb_cObject nat_c_core_class("Object")
+#define rb_cEncoding nat_c_core_class("Encoding")
 #define rb_cArray nat_c_core_class("Array")
 #define rb_cHash nat_c_core_class("Hash")
 #define rb_cIO nat_c_core_class("IO")
@@ -279,6 +286,7 @@ VALUE nat_c_core_class(const char *name);
 #define rb_eArgError nat_c_core_class("ArgumentError")
 #define rb_eTypeError nat_c_core_class("TypeError")
 #define rb_eStandardError nat_c_core_class("StandardError")
+#define rb_eException nat_c_core_class("Exception")
 #define rb_eIndexError nat_c_core_class("IndexError")
 #define rb_eNotImpError nat_c_core_class("NotImplementedError")
 #define rb_eNoMemError nat_c_core_class("NoMemoryError")
@@ -313,10 +321,14 @@ VALUE rb_path_to_class(VALUE path);
 void Check_Type(VALUE value, int type);
 VALUE rb_class_name(VALUE klass);
 const char *rb_class2name(VALUE klass);
+const char *rb_obj_classname(VALUE value);
 VALUE rb_thread_current(void);
+VALUE rb_thread_local_aref(VALUE thread, ID key);
+VALUE rb_thread_local_aset(VALUE thread, ID key, VALUE value);
 VALUE rb_class_superclass(VALUE klass);
 VALUE rb_singleton_class(VALUE value);
 VALUE rb_obj_class(VALUE value);
+void rb_obj_call_init(VALUE object, int argc, const VALUE *argv);
 VALUE rb_class_new_instance(int argc, const VALUE *argv, VALUE klass);
 VALUE rb_struct_new(VALUE klass, ...);
 VALUE rb_struct_define_under(VALUE owner, const char *name, ...);
@@ -376,6 +388,7 @@ VALUE nat_c_array_entry(VALUE value, long index);
 VALUE rb_ary_new_from_values(long length, const VALUE *values);
 VALUE rb_ary_dup(VALUE array);
 VALUE rb_ary_includes(VALUE array, VALUE value);
+VALUE rb_ary_delete_at(VALUE array, long index);
 VALUE rb_ary_join(VALUE array, VALUE separator);
 #define rb_assoc_new(key, value) rb_ary_new3(2, (key), (value))
 #define rb_ary_new4 rb_ary_new_from_values
@@ -407,13 +420,11 @@ VALUE rb_hash_delete(VALUE hash, VALUE key);
 VALUE rb_hash(VALUE value);
 void rb_copy_generic_ivar(VALUE destination, VALUE source);
 VALUE rb_marshal_load(VALUE string);
-typedef size_t st_index_t;
 st_index_t rb_memhash(const void *bytes, long length);
 #define ST2FIX(value) LONG2FIX((value) & FIXNUM_MAX)
 size_t nat_c_hash_len(VALUE value);
 #define RHASH_SIZE(value) nat_c_hash_len(value)
 void rb_hash_foreach(VALUE hash, int (*callback)(VALUE, VALUE, VALUE), VALUE argument);
-#define ST_CONTINUE 0
 
 VALUE rb_str_new(const char *bytes, long length);
 VALUE rb_str_new2(const char *text);
@@ -424,6 +435,7 @@ VALUE rb_filesystem_str_new_cstr(const char *string);
 VALUE rb_filesystem_str_new(const char *bytes, long length);
 VALUE rb_utf8_str_new(const char *bytes, long length);
 VALUE rb_utf8_str_new_cstr(const char *bytes);
+VALUE rb_utf8_str_new_static(const char *bytes, long length);
 VALUE rb_str_buf_new(long capacity);
 size_t rb_str_capacity(VALUE string);
 VALUE rb_str_locktmp(VALUE string);
@@ -457,6 +469,7 @@ VALUE rb_check_string_type(VALUE value);
 void rb_str_modify_expand(VALUE value, long extra);
 VALUE rb_str_resize(VALUE value, long length);
 VALUE rb_str_replace(VALUE value, VALUE replacement);
+VALUE rb_str_split(VALUE value, const char *separator);
 int nat_c_string_chilled(VALUE value);
 #define rb_str_buf_append rb_str_append
 VALUE rb_str_subseq(VALUE value, long start, long length);
@@ -485,6 +498,7 @@ VALUE rb_proc_call_with_block(VALUE value, int argc, const VALUE *argv, VALUE bl
 VALUE rb_io_write(VALUE io, VALUE string);
 VALUE rb_io_flush(VALUE io);
 int rb_block_given_p(void);
+void rb_need_block(void);
 VALUE rb_block_proc(void);
 VALUE nat_c_enumerator(VALUE receiver, int argc, const VALUE *argv);
 #define RETURN_ENUMERATOR(receiver, argc, argv)                                       \
@@ -497,6 +511,7 @@ VALUE rb_rescue2(NatCProtected body, VALUE argument, VALUE (*rescue)(VALUE, VALU
 VALUE rb_exc_new_str(VALUE klass, VALUE message);
 VALUE rb_exc_new_cstr(VALUE klass, const char *message);
 #define rb_exc_new2 rb_exc_new_cstr
+#define rb_exc_new3 rb_exc_new_str
 void rb_exc_set_message(VALUE exception, VALUE message);
 VALUE rb_sprintf(const char *format, ...);
 VALUE rb_vsprintf(const char *format, va_list args);
@@ -526,6 +541,7 @@ int rb_get_kwargs(VALUE hash, const ID *names, int required, int optional, VALUE
 void ruby_xfree(void *pointer);
 void *ruby_xrealloc(void *pointer, size_t size);
 void *ruby_xmalloc(size_t size);
+char *ruby_strdup(const char *string);
 void *ruby_xrealloc2(void *pointer, size_t count, size_t size);
 #define ALLOC_N(type, count) ((type *)ruby_xrealloc2(NULL, (count), sizeof(type)))
 #define ALLOC(type) ALLOC_N(type, 1)
@@ -545,6 +561,8 @@ void nat_c_free_tmp(VALUE *buffer);
 #define ALLOCV_END(buffer) nat_c_free_tmp(&(buffer))
 #define RB_ALLOCV_N(type, buffer, count) ALLOCV_N(type, buffer, count)
 #define RB_ALLOCV_END(buffer) ALLOCV_END(buffer)
+
+VALUE rb_range_beg_len(VALUE range, long *begin, long *length, long size, int error);
 
 #ifdef __cplusplus
 }

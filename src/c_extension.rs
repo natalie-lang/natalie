@@ -408,6 +408,29 @@ extern "C" fn nat_c_dispatch_class(value: Value) -> Value {
 }
 
 #[no_mangle]
+unsafe extern "C" fn nat_cext_obj_call_init(env: EnvRef, object: Value, argc: usize, argv: *const Value, payload: &mut u64) -> Status {
+    let values = if argc == 0 { &[] } else { unsafe { core::slice::from_raw_parts(argv, argc) } };
+    let outcome = (|| {
+        let args = crate::args::Args::push_values(values, false)?;
+        let name = crate::value::intern_method_name(c"initialize")?;
+        crate::value::forward_send(env, object, crate::symbol_object::SymbolRef::expect(name), &args, crate::env::current_block(env), false)
+    })();
+    crate::write_value_outcome(outcome, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_range_endpoints(range: Value, first: &mut Value, last: &mut Value, exclusive: &mut bool) -> bool {
+    if let Some((begin, end, excludes_end)) = crate::range_object::range_endpoints(range) {
+        *first = begin;
+        *last = end;
+        *exclusive = excludes_end;
+        true
+    } else {
+        false
+    }
+}
+
+#[no_mangle]
 unsafe extern "C" fn nat_cext_class_new_instance(
     env: EnvRef,
     klass: Value,
@@ -705,6 +728,11 @@ extern "C" fn nat_cext_array_subseq(env: EnvRef, array: Value, start: c_long, le
 extern "C" fn nat_cext_array_pop(env: EnvRef, array: Value, payload: &mut u64) -> Status {
     let result = crate::assert_not_frozen(env, array).and_then(|()| crate::array_object::take_at(env, array, -1));
     crate::write_value_outcome(result, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_array_delete_at(env: EnvRef, array: Value, index: c_long, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::array_object::take_at(env, array, index as i64), payload)
 }
 
 #[no_mangle]

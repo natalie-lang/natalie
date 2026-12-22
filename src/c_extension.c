@@ -405,6 +405,10 @@ void rb_define_private_method(VALUE owner, const char *name, void *function, int
     nat_c_define_method(owner, name, function, arity, 0, 0);
 }
 
+void rb_define_protected_method(VALUE owner, const char *name, void *function, int arity) {
+    nat_c_define_method(owner, name, function, arity, 1, 0);
+}
+
 void rb_define_singleton_method(VALUE owner, const char *name, void *function, int arity) {
     nat_c_define_method(owner, name, function, arity, 2, 1);
 }
@@ -885,6 +889,15 @@ VALUE rb_ary_entry(VALUE array, long index) {
 extern uint32_t nat_cext_array_subseq(void *, VALUE, long, long, VALUE *);
 extern uint32_t nat_cext_array_pop(void *, VALUE, VALUE *);
 extern uint32_t nat_cext_array_join(void *, VALUE, VALUE, VALUE *);
+extern uint32_t nat_cext_array_delete_at(void *, VALUE, long, VALUE *);
+
+VALUE rb_ary_delete_at(VALUE array, long index) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_array_delete_at(nat_c_extension_env(), array, index, &payload);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, payload);
+}
 
 VALUE rb_ary_join(VALUE array, VALUE separator) {
     if (!NIL_P(separator))
@@ -919,10 +932,27 @@ const char *rb_class2name(VALUE klass) {
     return NIL_P(name) ? NULL : StringValueCStr(name);
 }
 
+const char *rb_obj_classname(VALUE value) {
+    VALUE klass = rb_obj_class(value);
+    VALUE name = rb_class_name(klass);
+    if (NIL_P(name))
+        name = rb_funcall(klass, rb_intern("to_s"), 0);
+    return StringValueCStr(name);
+}
+
 VALUE rb_class_name(VALUE klass) { return rb_funcall(klass, rb_intern("name"), 0); }
 VALUE rb_class_superclass(VALUE klass) { return rb_funcallv(klass, rb_intern("superclass"), 0, NULL); }
 
 extern uint32_t nat_cext_class_new_instance(void *, VALUE, size_t, const VALUE *, bool, VALUE *);
+extern uint32_t nat_cext_obj_call_init(void *, VALUE, size_t, const VALUE *, VALUE *);
+
+void rb_obj_call_init(VALUE object, int argc, const VALUE *argv) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_obj_call_init(nat_c_extension_env(), object, argc, argv, &payload);
+    nat_rust_gc_lock();
+    nat_c_extension_outcome(status, payload);
+}
 
 VALUE rb_class_new_instance(int argc, const VALUE *argv, VALUE klass) {
     return rb_class_new_instance_kw(argc, argv, klass, 0);
@@ -1279,6 +1309,45 @@ double rb_num2dbl(VALUE value) {
     return RFLOAT_VALUE(rb_convert_type(value, T_FLOAT, "Float", "to_f"));
 }
 
+extern bool nat_cext_range_endpoints(VALUE, VALUE *, VALUE *, bool *);
+
+VALUE rb_range_beg_len(VALUE range, long *begin, long *length, long size, int error) {
+    VALUE first, last;
+    bool exclusive;
+    if (!nat_cext_range_endpoints(range, &first, &last, &exclusive)) {
+        if (rb_obj_is_kind_of(range, nat_c_core_class("Enumerator::ArithmeticSequence")))
+            return Qfalse;
+        first = rb_check_funcall(range, rb_intern("begin"), 0, NULL);
+        if (first == Qundef)
+            return Qfalse;
+        last = rb_check_funcall(range, rb_intern("end"), 0, NULL);
+        if (last == Qundef)
+            return Qfalse;
+        VALUE excludes_end = rb_check_funcall(range, rb_intern("exclude_end?"), 0, NULL);
+        if (excludes_end == Qundef)
+            return Qfalse;
+        exclusive = RTEST(excludes_end);
+    }
+    long start = NIL_P(first) ? 0 : NUM2LONG(first);
+    long end = NIL_P(last) ? -1 : NUM2LONG(last);
+    if (start < 0)
+        start += size;
+    if (start < 0 || (error != 1 && start > size)) {
+        if (error)
+            rb_raise(rb_eRangeError, "%+V out of range", range);
+        return Qnil;
+    }
+    if (end < 0)
+        end += size;
+    if ((!exclusive || NIL_P(last)) && end < LONG_MAX)
+        end++;
+    if (error != 1 && end > size)
+        end = size;
+    *begin = start;
+    *length = end > start ? end - start : 0;
+    return Qtrue;
+}
+
 int rb_cmpint(VALUE result, VALUE left, VALUE right) {
     if (NIL_P(result))
         rb_raise(rb_eArgError, "comparison of %V with %V failed", rb_obj_class(left), rb_obj_class(right));
@@ -1320,6 +1389,14 @@ extern uint32_t nat_cext_current_method(void *, VALUE *);
 extern int nat_cext_block_given(void *);
 
 int rb_block_given_p(void) { return nat_cext_block_given(nat_c_extension_env()); }
+
+void rb_need_block(void) {
+    if (!rb_block_given_p())
+        rb_raise(nat_c_core_class("LocalJumpError"), "no block given");
+}
+
+VALUE rb_thread_local_aref(VALUE thread, ID key) { return rb_funcall(thread, rb_intern("[]"), 1, ID2SYM(key)); }
+VALUE rb_thread_local_aset(VALUE thread, ID key, VALUE value) { return rb_funcall(thread, rb_intern("[]="), 2, ID2SYM(key), value); }
 
 VALUE nat_c_enumerator(VALUE receiver, int argc, const VALUE *argv) {
     VALUE args[argc + 1];
@@ -1384,6 +1461,7 @@ VALUE rb_str_new(const char *bytes, long length) { return new_string(bytes, leng
 VALUE rb_str_new2(const char *text) { return rb_str_new(text, strlen(text)); }
 VALUE rb_utf8_str_new(const char *bytes, long length) { return new_string(bytes, length, rb_utf8_encindex()); }
 VALUE rb_utf8_str_new_cstr(const char *bytes) { return rb_utf8_str_new(bytes, strlen(bytes)); }
+VALUE rb_utf8_str_new_static(const char *bytes, long length) { return rb_utf8_str_new(bytes, length); }
 VALUE rb_usascii_str_new(const char *bytes, long length) { return new_string(bytes, length, rb_usascii_encindex()); }
 VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding) {
     return new_string(bytes, length, nat_cext_encoding_index(encoding));
@@ -1425,6 +1503,7 @@ VALUE rb_filesystem_str_new_cstr(const char *string) {
 }
 
 VALUE rb_enc_from_encoding(rb_encoding *encoding) { return encoding ? (VALUE)(uintptr_t)encoding : Qnil; }
+VALUE rb_enc_str_new_cstr(const char *bytes, rb_encoding *encoding) { return rb_enc_str_new(bytes, strlen(bytes), encoding); }
 VALUE rb_enc_associate(VALUE value, rb_encoding *encoding) { return rb_enc_associate_index(value, nat_cext_encoding_index(encoding)); }
 rb_encoding *rb_default_external_encoding(void) {
     VALUE encoding = rb_funcall(nat_c_core_class("Encoding"), rb_intern("default_external"), 0);
@@ -1443,6 +1522,17 @@ rb_encoding *rb_find_encoding(VALUE value) {
 }
 
 int rb_enc_find_index(const char *name) { return nat_cext_encoding_index(rb_find_encoding(rb_str_new2(name))); }
+
+rb_encoding *rb_to_encoding(VALUE value) {
+    rb_encoding *encoding = rb_find_encoding(value);
+    if (!encoding)
+        rb_raise(rb_eArgError, "unknown encoding name - %V", value);
+    return encoding;
+}
+
+VALUE rb_str_split(VALUE value, const char *separator) {
+    return rb_funcall(value, rb_intern("split"), 1, rb_str_new_cstr(separator));
+}
 static VALUE convert_string_encoding(VALUE data) {
     const VALUE *args = (const VALUE *)(uintptr_t)data;
     return rb_funcallv(args[0], rb_intern("encode"), 2, args + 1);
@@ -2101,6 +2191,13 @@ void *ruby_xrealloc2(void *pointer, size_t count, size_t size) {
 }
 
 void *ruby_xmalloc(size_t size) { return ruby_xrealloc2(NULL, size, 1); }
+
+char *ruby_strdup(const char *string) {
+    char *result = strdup(string);
+    if (!result)
+        rb_memerror();
+    return result;
+}
 
 void *ruby_xrealloc(void *pointer, size_t size) {
     return ruby_xrealloc2(pointer, size, 1);
