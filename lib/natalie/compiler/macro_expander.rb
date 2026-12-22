@@ -224,15 +224,20 @@ module Natalie
         )
       end
 
-      def expand_required_feature(name, expr:, current_path:, import_macros: false)
-        path = find_feature(name, base: Dir.pwd, search: true)
+      def direct_require_path(name, base:)
+        path = find_feature(name, base:, search: true)
         if path&.start_with?(DefaultGems::LIB_DIR + File::SEPARATOR) && resolve_gems? &&
              !name.start_with?('.', File::SEPARATOR)
           # User load paths take precedence even when their suffix differs
           # from that of the shipped file.
           earlier_paths = load_path.take_while { |directory| directory != DefaultGems::LIB_DIR }
-          path = find_feature(name, base: Dir.pwd, search: true, paths: earlier_paths)
+          return find_feature(name, base:, search: true, paths: earlier_paths)
         end
+        path
+      end
+
+      def expand_required_feature(name, expr:, current_path:, import_macros: false)
+        path = direct_require_path(name, base: Dir.pwd)
         return load_file(path, require_once: true, location: location(expr), import_macros:) if path
         return load_bundle_setup(expr) if resolve_gems? && %w[bundler/setup bundler/setup.rb].include?(name)
         if @bundle_paths && !name.start_with?('.', File::SEPARATOR)
@@ -730,8 +735,13 @@ module Natalie
             when 'link'
               link_flags.concat(Shellwords.split(value))
             when 'require'
-              dependency =
-                EXTENSIONS_TO_TRY.lazy.filter_map { |ext| find_full_path(value + ext, base: base, search: true) }.first
+              dependency = direct_require_path(value, base:)
+              if !dependency && @bundle_paths && !value.start_with?('.', File::SEPARATOR)
+                dependency = find_feature(value, base:, search: true, paths: @bundle_paths)
+              end
+              if !dependency && (!@bundle_paths || DefaultGems.find_feature(value))
+                dependency = resolve_gem_feature(value)&.first
+              end
               unless dependency && (dependency.end_with?('.rb') || dependency.end_with?('.natext'))
                 raise CompileError, "#{path}:#{number}: cannot find extension dependency #{value.inspect}"
               end

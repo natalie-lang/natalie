@@ -62,7 +62,12 @@ module NatalieGemExtension
           FileUtils.mkdir_p(File.dirname(prefix))
           FileUtils.mv('natalie-extension.a', "#{prefix}.a")
           declaration = "archive #{File.basename(prefix)}.a\ninitializer #{initializer}\n"
-          requires.each { |dependency| declaration << "require #{dependency}\n" }
+          dependencies = requires
+          if File.file?('natalie.requires')
+            declared = File.readlines('natalie.requires').map(&:strip).reject { |line| line.empty? || line.start_with?('#') }
+            dependencies += declared
+          end
+          dependencies.uniq.each { |dependency| declaration << "require #{dependency}\n" }
           link_flags =
             Shellwords
               .split(flags)
