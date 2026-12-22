@@ -17,6 +17,8 @@
 #include <unistd.h>
 
 #define RUBY_FUNC_EXPORTED __attribute__((visibility("default")))
+#define STRINGIZE0(value) #value
+#define STRINGIZE(value) STRINGIZE0(value)
 
 typedef NatCValue VALUE;
 typedef intptr_t SIGNED_VALUE;
@@ -54,6 +56,7 @@ typedef struct rb_data_type_struct {
 } rb_data_type_t;
 
 ID rb_intern(const char *name);
+const char *rb_id2name(ID id);
 #define rb_intern_const(name) rb_intern(name)
 #define RUBY_CONST_ID(identifier, name) ((identifier) = rb_intern_const(name))
 VALUE rb_require(const char *feature);
@@ -84,9 +87,14 @@ VALUE rb_call_super(int argc, const VALUE *argv);
 VALUE rb_yield(VALUE argument);
 VALUE rb_yield_values2(int argc, const VALUE *argv);
 #define RB_BLOCK_CALL_FUNC_ARGLIST(yielded, data) VALUE yielded, VALUE data, int argc, const VALUE *argv, VALUE blockarg
-typedef VALUE rb_block_call_func_t(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, data));
-VALUE rb_block_call(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t *callback, VALUE data);
-VALUE rb_block_call_kw(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t *callback, VALUE data, int keywords);
+typedef VALUE rb_block_call_func(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, data));
+typedef rb_block_call_func *rb_block_call_func_t;
+VALUE rb_block_call(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t callback, VALUE data);
+VALUE rb_block_call_kw(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t callback, VALUE data, int keywords);
+VALUE rb_catch(const char *tag, rb_block_call_func_t callback, VALUE data);
+VALUE rb_catch_obj(VALUE tag, rb_block_call_func_t callback, VALUE data);
+_Noreturn void rb_iter_break(void);
+_Noreturn void rb_iter_break_value(VALUE value);
 VALUE rb_protect(VALUE (*callback)(VALUE), VALUE argument, int *state);
 void rb_jump_tag(int status);
 VALUE rb_errinfo(void);
@@ -357,6 +365,8 @@ VALUE rb_ary_includes(VALUE array, VALUE value);
 #define rb_ary_new_capa rb_ary_new2
 #define rb_ary_tmp_new rb_ary_new2
 VALUE rb_ary_entry(VALUE array, long index);
+VALUE rb_ary_subseq(VALUE array, long start, long length);
+VALUE rb_ary_pop(VALUE array);
 VALUE rb_ary_new2(long capacity);
 VALUE rb_ary_push(VALUE array, VALUE value);
 void rb_ary_store(VALUE array, long index, VALUE value);

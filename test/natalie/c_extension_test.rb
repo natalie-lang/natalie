@@ -29,6 +29,27 @@ describe 'C extension calls' do
     CExtensionFixture.twice(-> { CExtensionFixture.twice(-> { 2 }) }).should == 8
   end
 
+  it 'handles break and throw across C-backed blocks' do
+    events = []
+    iterator = Object.new
+    iterator.define_singleton_method(:each) do |&block|
+      block.call(:first)
+      events << :continued
+    ensure
+      events << :ensured
+    end
+    CExtensionFixture.first_yield(iterator).should == :first
+    events.should == [:ensured]
+    CExtensionFixture.catch_from_callback(->(tag) { throw tag, 42 }).should == 42
+  end
+
+  it 'slices and pops an array through its C API' do
+    array = [1, 2, 3]
+    CExtensionFixture.array_stack(array, 1, 8).should == [[2, 3], 3]
+    CExtensionFixture.array_stack(array, -1, 1).should == [nil, 2]
+    array.should == [1]
+  end
+
   it 'returns uncaught callback exceptions through the checked Ruby call' do
     -> { CExtensionFixture.twice(-> { raise 'callback' }) }.should raise_error(RuntimeError, 'callback')
   end

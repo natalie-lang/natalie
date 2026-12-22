@@ -2024,7 +2024,7 @@ fn copy_portion(env: crate::env::EnvRef, array: Value, count: u64, portion: u8) 
     Ok(result.value())
 }
 
-fn take_at(env: crate::env::EnvRef, array: Value, index: i64) -> RubyResult<Value> {
+pub(crate) fn take_at(env: crate::env::EnvRef, array: Value, index: i64) -> RubyResult<Value> {
     let frozen = crate::object::value_is_frozen(array);
     match array_of(env, array)?.take_at(index, frozen) {
         Ok(value) => Ok(value),
@@ -2505,6 +2505,13 @@ fn extract_slice(env: crate::env::EnvRef, array: Value, start: i64, end: i64, en
         }
     })?;
     Ok(result.value())
+}
+
+pub(crate) fn extension_subseq(env: crate::env::EnvRef, array: Value, start: i64, length: i64) -> RubyResult<Value> {
+    if start < 0 || length < 0 {
+        return Ok(Value::NIL);
+    }
+    extract_slice(env, array, start, length, 0, false)
 }
 
 fn slice_sequence(env: crate::env::EnvRef, array: Value, sequence: Value) -> RubyResult<Value> {

@@ -191,7 +191,7 @@ static NatCValue dispatch(NatCValue raw) {
     const ExtensionCall *call = (const ExtensionCall *)(uintptr_t)raw;
     switch (call->arity) {
     case -4:
-        return ((rb_block_call_func_t *)call->function)(call->argc ? call->argv[0] : Qnil, call->self,
+        return ((rb_block_call_func_t)call->function)(call->argc ? call->argv[0] : Qnil, call->self,
             (int)call->argc, call->argv, call->block_argument);
     case -3:
         ((NatCInitializer)call->function)();
@@ -256,13 +256,13 @@ uint32_t nat_c_extension_load(void *env, NatCInitializer init, const NatCRequire
     return invoke(env, &call, requires, require_count, payload);
 }
 
-uint32_t nat_cext_invoke_block(void *env, rb_block_call_func_t *function, VALUE data,
+uint32_t nat_cext_invoke_block(void *env, rb_block_call_func_t function, VALUE data,
     size_t argc, const VALUE *argv, VALUE block_argument, VALUE *payload) {
     ExtensionCall call = { .function = (void *)function, .argc = argc, .argv = argv, .arity = -4, .self = data, .block_argument = block_argument };
     return invoke(env, &call, NULL, 0, payload);
 }
 
-extern uint32_t nat_cext_block_call(void *, VALUE, ID, size_t, const VALUE *, rb_block_call_func_t *, VALUE, bool, VALUE *);
+extern uint32_t nat_cext_block_call(void *, VALUE, ID, size_t, const VALUE *, rb_block_call_func_t, VALUE, bool, VALUE *);
 
 extern uint32_t nat_cext_block_proc(void *, VALUE *);
 
@@ -274,7 +274,7 @@ VALUE rb_block_proc(void) {
     return nat_c_extension_outcome(status, payload);
 }
 
-VALUE rb_block_call_kw(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t *callback, VALUE data, int keywords) {
+VALUE rb_block_call_kw(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t callback, VALUE data, int keywords) {
     VALUE payload;
     bool pass_keywords = argc > 0 && (keywords == RB_PASS_CALLED_KEYWORDS ? current_frame()->keywords : keywords != 0);
     nat_rust_gc_unlock();
@@ -283,9 +283,30 @@ VALUE rb_block_call_kw(VALUE receiver, ID method, int argc, const VALUE *argv, r
     return nat_c_extension_outcome(status, payload);
 }
 
-VALUE rb_block_call(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t *callback, VALUE data) {
+VALUE rb_block_call(VALUE receiver, ID method, int argc, const VALUE *argv, rb_block_call_func_t callback, VALUE data) {
     return rb_block_call_kw(receiver, method, argc, argv, callback, data, RB_NO_KEYWORDS);
 }
+
+VALUE rb_catch_obj(VALUE tag, rb_block_call_func_t callback, VALUE data) {
+    return rb_block_call(rb_mKernel, rb_intern("catch"), 1, &tag, callback, data);
+}
+
+VALUE rb_catch(const char *tag, rb_block_call_func_t callback, VALUE data) {
+    return tag ? rb_catch_obj(ID2SYM(rb_intern(tag)), callback, data)
+               : rb_block_call(rb_mKernel, rb_intern("catch"), 0, NULL, callback, data);
+}
+
+extern uint32_t nat_cext_iter_break(void *, VALUE, VALUE *);
+
+_Noreturn void rb_iter_break_value(VALUE value) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_iter_break(nat_c_extension_env(), value, &payload);
+    nat_rust_gc_lock();
+    nat_c_extension_jump(status, payload);
+}
+
+_Noreturn void rb_iter_break(void) { rb_iter_break_value(Qnil); }
 
 extern uint32_t nat_llvm_load_checked(void *, const char *, NatCFileBody, int, VALUE *);
 
@@ -848,6 +869,23 @@ VALUE rb_ary_entry(VALUE array, long index) {
     if (index < 0)
         index += length;
     return index < 0 || index >= length ? Qnil : RARRAY_AREF(array, index);
+}
+
+extern uint32_t nat_cext_array_subseq(void *, VALUE, long, long, VALUE *);
+extern uint32_t nat_cext_array_pop(void *, VALUE, VALUE *);
+
+VALUE rb_ary_subseq(VALUE array, long start, long length) {
+    VALUE payload;
+    uint32_t status = nat_cext_array_subseq(nat_c_extension_env(), array, start, length, &payload);
+    return nat_c_extension_outcome(status, payload);
+}
+
+VALUE rb_ary_pop(VALUE array) {
+    VALUE payload;
+    nat_rust_gc_unlock();
+    uint32_t status = nat_cext_array_pop(nat_c_extension_env(), array, &payload);
+    nat_rust_gc_lock();
+    return nat_c_extension_outcome(status, payload);
 }
 int rb_const_defined(VALUE parent, ID name) { return RTEST(rb_funcall(parent, rb_intern("const_defined?"), 1, name)); }
 void rb_const_set(VALUE parent, ID name, VALUE value) { rb_funcall(parent, rb_intern("const_set"), 2, name, value); }

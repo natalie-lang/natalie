@@ -177,6 +177,38 @@ static VALUE collect_yields(VALUE self, VALUE object) {
     return result;
 }
 
+static VALUE stop_after_first(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, data)) {
+    (void)data;
+    (void)argc;
+    (void)argv;
+    (void)blockarg;
+    rb_iter_break_value(yielded);
+}
+
+static VALUE first_yield(VALUE self, VALUE object) {
+    (void)self;
+    return rb_block_call(object, rb_intern("each"), 0, NULL, stop_after_first, Qnil);
+}
+
+static VALUE catch_callback(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, callback)) {
+    (void)argc;
+    (void)argv;
+    (void)blockarg;
+    return rb_funcall(callback, rb_intern("call"), 1, yielded);
+}
+
+static VALUE catch_from_callback(VALUE self, VALUE callback) {
+    (void)self;
+    return rb_catch("native_tag", catch_callback, callback);
+}
+
+static VALUE array_stack(VALUE self, VALUE array, VALUE start, VALUE length) {
+    (void)self;
+    VALUE slice = rb_ary_subseq(array, NUM2LONG(start), NUM2LONG(length));
+    VALUE value = rb_ary_pop(array);
+    return rb_assoc_new(slice, value);
+}
+
 static VALUE pack_integer(VALUE self, VALUE value, VALUE flags) {
     (void)self;
     unsigned char bytes[2];
@@ -218,6 +250,9 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "append_encoded", (void *)append_encoded, 2);
     rb_define_singleton_method(owner, "locked_string", (void *)locked_string, 1);
     rb_define_singleton_method(owner, "collect_yields", (void *)collect_yields, 1);
+    rb_define_singleton_method(owner, "first_yield", (void *)first_yield, 1);
+    rb_define_singleton_method(owner, "catch_from_callback", (void *)catch_from_callback, 1);
+    rb_define_singleton_method(owner, "array_stack", (void *)array_stack, 3);
     rb_define_singleton_method(owner, "pack_integer", (void *)pack_integer, 2);
     rb_define_singleton_method(owner, "seven_args", (void *)seven_args, 7);
     rb_define_singleton_method(owner, "native_property", (void *)native_property, 1);
