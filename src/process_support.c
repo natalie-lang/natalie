@@ -225,18 +225,6 @@ int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const env
     if (error != 0)
         return error;
 
-    if (directory != NULL) {
-#if defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__)
-        error = posix_spawn_file_actions_addchdir_np(&actions, directory);
-#else
-        error = ENOTSUP;
-#endif
-        if (error != 0) {
-            posix_spawn_file_actions_destroy(&actions);
-            return error;
-        }
-    }
-
     int *saved = count == 0 ? NULL : malloc(count * sizeof(*saved));
     if (count != 0 && saved == NULL) {
         posix_spawn_file_actions_destroy(&actions);
@@ -283,14 +271,22 @@ int nat_spawnp(pid_t *pid, const char *file, char *const argv[], char *const env
             error = posix_spawn_file_actions_adddup2(&actions, source, destination);
     }
 
-    // Open each file once in the child so a descriptor group shares its
-    // offset and relative paths use the child's working directory.
+    // Open each file once so a descriptor group shares its offset.
     for (size_t i = 0; i < file_count && error == 0; i++) {
         const struct spawn_file_action *action = &files[i];
         int first = action->descriptors[0];
         error = posix_spawn_file_actions_addopen(&actions, first, action->path, action->flags, (mode_t)action->permissions);
         for (size_t j = 1; j < action->count && error == 0; j++)
             error = posix_spawn_file_actions_adddup2(&actions, first, action->descriptors[j]);
+    }
+
+    // Resolve relative redirection paths in the caller's working directory.
+    if (error == 0 && directory != NULL) {
+#if defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__)
+        error = posix_spawn_file_actions_addchdir_np(&actions, directory);
+#else
+        error = ENOTSUP;
+#endif
     }
 
     if (error == 0) {

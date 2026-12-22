@@ -3,21 +3,25 @@ require 'tmpdir'
 
 describe 'Process' do
   describe '.spawn' do
-    it 'appends both output streams to one file relative to the child directory' do
+    it 'appends both output streams to one file relative to the caller directory' do
       Dir.mktmpdir('natalie-spawn') do |directory|
-        log = File.join(directory, 'spawn.log')
-        File.write(log, 'prefix')
-        pid =
-          Process.spawn(
-            '/bin/sh',
-            '-c',
-            'printf out; printf err >&2',
-            %i[out err] => %w[spawn.log a],
-            :chdir => directory,
-          )
-        Process.wait(pid)
-        $?.success?.should == true
-        File.read(log).should == 'prefixouterr'
+        child = File.join(directory, 'child')
+        Dir.mkdir(child)
+        File.write(File.join(child, 'marker'), '')
+        Dir.chdir(directory) do
+          File.write('spawn.log', 'prefix')
+          pid =
+            Process.spawn(
+              '/bin/sh',
+              '-c',
+              'test -f marker || exit 1; printf out; printf err >&2',
+              %i[out err] => %w[spawn.log a],
+              :chdir => child,
+            )
+          Process.wait(pid)
+          $?.success?.should == true
+          File.read('spawn.log').should == 'prefixouterr'
+        end
       end
     end
   end
