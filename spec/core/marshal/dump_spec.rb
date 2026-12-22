@@ -833,7 +833,7 @@ describe "Marshal.dump" do
     end
 
     it "dumps without marshaling any attached finalizer" do
-      NATFIXME 'dumps without marshaling any attached finalizer', exception: NameError, message: 'uninitialized constant ObjectSpace' do
+      NATFIXME 'ObjectSpace finalizers are unavailable', exception: NoMethodError, message: "undefined method 'define_finalizer' for module ObjectSpace" do
         obj = Object.new
         finalizer = Object.new
         def finalizer.noop(_)
