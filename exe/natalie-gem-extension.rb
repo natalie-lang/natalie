@@ -36,8 +36,15 @@ module NatalieGemExtension
       initializer = "nat_gem_init_#{Digest::SHA256.hexdigest(initializer_key)}"
       Dir.chdir(extension_dir) do
         return results unless File.file?('Makefile')
-        makefile_text = File.read('Makefile').sub(/^ruby_headers =.*$/, 'ruby_headers =')
-        File.write('Makefile', makefile_text)
+
+        makefile_text = File.read('Makefile')
+        unless makefile_text.match?(/^TARGET\s*=[ \t]*\S/)
+          # Some gems build a library for FFI in extconf and use a custom Makefile.
+          make(dest_path, results, extension_dir, dest_path, target_rbconfig:, n_jobs:)
+          return results
+        end
+
+        File.write('Makefile', makefile_text.sub(/^ruby_headers =.*$/, 'ruby_headers ='))
         File.open('Makefile', 'a') { |makefile| makefile.puts <<~MAKE }
             CPPFLAGS += -DInit_$(TARGET_NAME)=#{initializer}
 

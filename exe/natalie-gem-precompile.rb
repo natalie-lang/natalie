@@ -5,6 +5,7 @@ require_relative '../lib/natalie/gem_patches'
 require_relative '../lib/natalie/layout'
 
 Gem::Ext::Builder.prepend(NatalieGemExtension)
+Gem::Installer.prepend(Natalie::GemPatches::Installer)
 Gem.platforms = [Gem::Platform::RUBY]
 
 Gem.post_uninstall { |uninstaller| Gem.natalie_gemspec_loader.remove(uninstaller.spec.loaded_from) }
@@ -20,7 +21,6 @@ Gem.post_install do |installer|
 
   gem_dir = installer.gem_dir
   root = Natalie::Layout::ROOT
-  Natalie::GemPatches.apply(spec, gem_dir)
 
   feature =
     [spec.name, spec.name.tr('-', '/')].find do |name|

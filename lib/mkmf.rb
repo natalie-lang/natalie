@@ -2,6 +2,16 @@ require 'rbconfig'
 require 'shellwords'
 require 'tmpdir'
 
+class String
+  def funcall_style
+    end_with?(')') ? dup : "#{self}()"
+  end
+
+  def tr_cpp
+    strip.upcase.tr_s('^A-Z0-9_*', '_').tr_s('*', 'P')
+  end
+end
+
 module MakeMakefile
   ROOT = File.expand_path('..', __dir__).freeze
   CONFIG = RbConfig::CONFIG
@@ -14,6 +24,15 @@ module MakeMakefile
     result = yield
     puts(result ? 'yes' : 'no')
     result
+  end
+
+  def checking_message(target, place = nil, opt = nil)
+    description = target.to_s.dup
+    place = Array(place).join(',')
+    options = Array(opt).join(',')
+    description << " in #{place}" unless place.empty?
+    description << " with #{options}" unless options.empty?
+    description
   end
 
   def with_config(name, default = nil)
@@ -56,7 +75,8 @@ module MakeMakefile
     [cflags, ldflags, libs]
   end
 
-  def try_compile(source, flags = '')
+  def try_compile(source, flags = '', &block)
+    source = block.call(source) if block
     probe(source, flags, :compile)
   end
 
@@ -66,6 +86,36 @@ module MakeMakefile
 
   def try_run(source, flags = '')
     probe(source, flags, :run)
+  end
+
+  def append_cflags(flags, werror: true)
+    Array(flags).each do |flag|
+      checking_for("whether #{flag} is accepted as CFLAGS") do
+        accepted = try_compile('int main(void) { return 0; }', werror ? "-Werror #{flag}" : flag)
+        $CFLAGS << " #{flag}" if accepted
+        accepted
+      end
+    end
+  end
+
+  def append_ldflags(flags, werror: false)
+    Array(flags).each do |flag|
+      checking_for("whether #{flag} is accepted as LDFLAGS") do
+        accepted = try_link('int main(void) { return 0; }', werror ? "-Werror #{flag}" : flag)
+        $LDFLAGS << " #{flag}" if accepted
+        accepted
+      end
+    end
+  end
+
+  def have_const(constant, headers = nil, flags = '', &block)
+    constant, type = Array(constant)
+    checking_for(checking_message(constant, headers, flags)) do
+      assignment = type ? constant : "(int)(#{constant})"
+      found = try_compile("#{includes(headers)}\n#{type || 'int'} conftest_value = #{assignment};", flags, &block)
+      $defs << "-DHAVE_CONST_#{constant.tr_cpp}" if found
+      found
+    end
   end
 
   def have_header(header, headers = nil, flags = '')
@@ -161,7 +211,7 @@ module MakeMakefile
         "%.o: %.#{suffix}\n\t#{compiler} $(CPPFLAGS) $(INCFLAGS) -c $< -o $@\n"
       end
     puts 'creating Makefile'
-    File.write('Makefile', <<~MAKE)
+    makefile = <<~MAKE
       CC = #{CC}
       CXX = #{ENV.fetch('CXX', 'c++')}
       AR = #{ENV.fetch('AR', 'ar')}
@@ -186,10 +236,20 @@ module MakeMakefile
 
       #{rules.join("\n")}
     MAKE
+    if block_given?
+      lines = makefile.lines
+      yield lines
+      makefile = lines.join
+    end
+    File.write('Makefile', makefile)
     true
   end
 
   private
+
+  def cpp_include(headers)
+    Array(headers).map { |header| "#include <#{header}>\n" }.join
+  end
 
   def config_option(on, off, default)
     ARGV.reverse_each do |arg|
@@ -205,7 +265,7 @@ module MakeMakefile
   end
 
   def includes(headers)
-    ['ruby.h', *Array(headers)].map { |header| "#include <#{header}>" }.join("\n")
+    cpp_include(['ruby.h', *Array(headers)])
   end
 
   def function_probe(name, headers)

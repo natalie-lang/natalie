@@ -6,6 +6,13 @@ module Natalie
     SOURCE = 'https://raw.githubusercontent.com/natalie-lang/gem-patches/master'.freeze
     INDEX_LOCK = Mutex.new
 
+    module Installer
+      def extract_files
+        super
+        GemPatches.apply(spec, gem_dir) if spec.platform == Gem::Platform::RUBY
+      end
+    end
+
     def self.apply(spec, gem_dir)
       return if spec.version.prerelease?
 
