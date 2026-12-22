@@ -721,6 +721,8 @@ file 'build/runtime.rs.o' => %w[
        src/dir_object.rs
        src/encoding.rs
        src/encoding/cjk_tables.rs
+       src/encoding/gb18030.rs
+       src/encoding/gb18030_tables.rs
        src/encoding/multibyte.rs
        src/encoding/single_byte.rs
        src/encoding/transcode.rs

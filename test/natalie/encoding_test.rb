@@ -1,6 +1,24 @@
 require_relative '../spec_helper'
 
 describe 'encodings' do
+  describe 'GB18030' do
+    it 'converts single-, double-, and four-byte characters in both directions' do
+      text = "A你好😀\u{10FFFF}"
+      encoded = text.encode(Encoding::GB18030)
+      encoded.bytes.should == [0x41, 0xc4, 0xe3, 0xba, 0xc3, 0x94, 0x39, 0xfc, 0x36, 0xe3, 0x32, 0x9a, 0x35]
+      encoded.length.should == 5
+      encoded.valid_encoding?.should == true
+      encoded.reverse.encode(Encoding::UTF_8).should == text.reverse
+      encoded.encode(Encoding::UTF_8).should == text
+    end
+
+    it 'rejects truncated four-byte characters' do
+      truncated = "\x94\x39\xfc".b.force_encoding(Encoding::GB18030)
+      truncated.valid_encoding?.should == false
+      -> { truncated.encode(Encoding::UTF_8) }.should raise_error(Encoding::InvalidByteSequenceError)
+    end
+  end
+
   describe 'EUC-JP' do
     it 'can convert codepoints' do
       [0x61, 0xA1A1, 0x8FFEF1].each { |codepoint| codepoint.chr(Encoding::EUC_JP).ord.should == codepoint }
