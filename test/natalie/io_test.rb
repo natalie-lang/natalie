@@ -1,6 +1,20 @@
 require_relative '../spec_helper'
 require_relative '../../spec/core/io/fixtures/classes'
 
+describe 'IO#eof?' do
+  it 'waits for a pipe writer and leaves the first byte available for gets' do
+    IO.pipe do |reader, writer|
+      thread = Thread.new { reader.eof? }
+      Thread.pass until thread.stop?
+      writer.puts 'hello'
+      writer.close
+      thread.value.should == false
+      reader.gets.should == "hello\n"
+      reader.eof?.should == true
+    end
+  end
+end
+
 describe 'IO#gets' do
   before :each do
     @name = tmp('io_gets')

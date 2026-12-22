@@ -24,7 +24,6 @@ jobs:
         with:
           submodules: true
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - run: nix develop -c bundle install
       - name: Get relevant SHA (PR)
         if: ${{ github.event_name == 'pull_request' }}
         shell: bash
@@ -39,6 +38,6 @@ jobs:
         shell: bash
         run: echo "GIT_BRANCH=${GITHUB_HEAD_REF:-${GITHUB_REF#refs/heads/}}" >> "$GITHUB_ENV"
       - name: Run perf test
-        run: nix develop -c env CC=clang bundle exec rake stage2 test_perf
+        run: nix develop -c env CC=clang rake stage2 test_perf
         env:
           STATS_API_SECRET: ${{ secrets.STATS_API_SECRET }}

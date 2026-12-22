@@ -299,7 +299,7 @@ class CompilerTest < Minitest::Test
         compiler.out_path = #{executable.inspect}
         compiler.compile
       RUBY
-      stdout, stderr, status = Open3.capture3(RbConfig.ruby, '-e', driver, chdir: ROOT)
+      stdout, stderr, status = Open3.capture3('ruby', '-r./lib/natalie/host_gems', '-e', driver, chdir: ROOT)
       assert status.success?, stdout + stderr
       stdout, stderr, status = Open3.capture3(executable)
       assert status.success?, stderr
@@ -353,7 +353,7 @@ class CompilerTest < Minitest::Test
           compiler.out_path = #{executable.inspect}
           compiler.compile
         RUBY
-        stdout, stderr, status = Open3.capture3(RbConfig.ruby, '-e', driver, chdir: ROOT)
+        stdout, stderr, status = Open3.capture3('ruby', '-r./lib/natalie/host_gems', '-e', driver, chdir: ROOT)
         assert status.success?, stdout + stderr
         stdout, stderr, status = Open3.capture3(executable)
         assert status.success?, stderr
@@ -554,7 +554,7 @@ class CompilerTest < Minitest::Test
         require #{File.join(ROOT, 'lib/natalie/compiler/backends/llvm_backend/native').inspect}
         Natalie::Compiler::LlvmBackend::Native.new.emit_object(File.read(#{ir_path.inspect}), #{path.inspect})
       RUBY
-      _, stderr, status = Open3.capture3(env, RbConfig.ruby, '-e', emit)
+      _, stderr, status = Open3.capture3(env, 'ruby', '-r./lib/natalie/host_gems', '-e', emit)
       assert status.success?, stderr
       assert_operator File.size(path), :>, 0
     end

@@ -30,22 +30,16 @@ describe "Kernel#system" do
   end
 
   it "raises RuntimeError when `exception: true` is given and the command exits with a non-zero exit status" do
-    NATFIXME 'raises RuntimeError when `exception: true` is given and the command exits with a non-zero', exception: SpecFailedException do
-      -> { system(ruby_cmd('exit 1'), exception: true) }.should.raise(RuntimeError)
-    end
+    -> { system(ruby_cmd('exit 1'), exception: true) }.should.raise(RuntimeError)
   end
 
   it "raises Errno::ENOENT when `exception: true` is given and the specified command does not exist" do
-    NATFIXME 'raises Errno::ENOENT when `exception: true` is given and the specified command does not ex', exception: SpecFailedException do
-      -> { system('feature_14386', exception: true) }.should.raise(Errno::ENOENT)
-    end
+    -> { system('feature_14386', exception: true) }.should.raise(Errno::ENOENT)
   end
 
   it "raises an ArgumentError if :exception option is not a boolean or nil" do
-    NATFIXME 'raises an ArgumentError if :exception option is not a boolean or nil', exception: SpecFailedException do
-      -> { system("true", exception: 1) }.should.raise(ArgumentError, /expected true or false/)
-      -> { system("true", exception: "true") }.should.raise(ArgumentError, /expected true or false/)
-    end
+    -> { system("true", exception: 1) }.should.raise(ArgumentError, /expected true or false/)
+    -> { system("true", exception: "true") }.should.raise(ArgumentError, /expected true or false/)
   end
 
   it "returns nil when command execution fails" do

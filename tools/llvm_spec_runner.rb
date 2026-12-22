@@ -1,5 +1,6 @@
 #!/usr/bin/env ruby
 
+require_relative '../lib/natalie/host_gems'
 require 'etc'
 require 'fileutils'
 require 'json'
@@ -20,7 +21,7 @@ class LlvmSpecRunner
     @report = File.join(ROOT, 'build/llvm-spec-results.json')
     parser =
       OptionParser.new do |opts|
-        opts.banner = 'Usage: bundle exec ruby tools/llvm_spec_runner.rb [options] SPEC_OR_GLOB ...'
+        opts.banner = 'Usage: ruby tools/llvm_spec_runner.rb [options] SPEC_OR_GLOB ...'
         opts.on('-IPATH', 'Add a load path for the spec harness') { |path| @load_paths << "-I#{path}" }
         opts.on('--jobs=N', Integer) { |n| @jobs = n }
         opts.on('--timeout=SECONDS', Float) { |n| @timeout = n }

@@ -1,3 +1,4 @@
+require_relative '../../lib/natalie/host_gems'
 require 'minitest/autorun'
 require 'open3'
 require 'shellwords'

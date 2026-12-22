@@ -35,8 +35,8 @@ Run commands from Natalie's repository root. Read the [testing guide](../../refe
 
 ```sh
 bin/natalie -Itest/support -rspec spec/core/string/strip_spec.rb
-bundle exec ruby tools/llvm_spec_runner.rb --jobs=4 --timeout=120 'spec/core/string/*_spec.rb'
-bundle exec rake test
+ruby tools/llvm_spec_runner.rb --jobs=4 --timeout=120 'spec/core/string/*_spec.rb'
+rake test
 ```
 
 Use the first command for a focused run and the LLVM runner for related files or failures that may hang. The normal test suite discovers every `*_spec.rb` under `spec/`. For a spec-only port, run the imported specs and any affected consumers of shared files. If compiler, runtime, or harness behavior changes, run the relevant focused tests and the normal suite. Check that substantive examples actually ran and note any skipped or expected-failing cases.

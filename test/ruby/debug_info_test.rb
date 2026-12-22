@@ -185,7 +185,7 @@ class DebugInfoTest < Minitest::Test
       compiler.out_path = #{executable.inspect}
       compiler.compile
     RUBY
-    stdout, stderr, status = Open3.capture3(RbConfig.ruby, '-e', driver, chdir: ROOT)
+    stdout, stderr, status = Open3.capture3('ruby', '-r./lib/natalie/host_gems', '-e', driver, chdir: ROOT)
     assert status.success?, stdout + stderr
     assert_empty stderr
   end

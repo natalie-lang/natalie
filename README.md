@@ -20,12 +20,11 @@ Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
 Install [Nix](https://nixos.org/download/), then enter the development shell
 (or let [direnv](https://direnv.net/) enter it for you) and build the
-release compiler.
+release compiler. The bootstrap uses the gems shipped with Ruby 4.0.
 
 ```sh
 nix develop
-bundle install
-bundle exec rake
+rake
 ```
 
 ## Usage
@@ -102,12 +101,17 @@ This will run the tests and tell you if there are any failures.
 Run the expected-passing suite with the release self-hosted compiler.
 
 ```sh
-bundle exec rake test
+rake test
 ```
 
-The test task builds the stage selected by `bin/natalie` and defaults to
-stage 1 on a fresh checkout. Set `NAT_BINARY=exe/natalie` to run the same
-tests with the MRI-hosted compiler.
+On a fresh checkout, Rake builds stage 1, installs the gems in
+`test/Gemfile` with Natalie's Bundler, and runs Minitest under Natalie.
+It also builds native test fixtures and runs the Onigmo checks. To repeat
+the Ruby suite after setup, run `bin/natalie test/all.rb`.
+
+Rake keeps stage 2 selected if you built it. Set `NAT_BINARY=exe/natalie`
+to exercise the MRI-hosted compiler. MRI also provides reference output
+for comparison tests. Outside Nix, install the MRI `ffi` gem for those tests.
 
 Lastly, if you need to run a handful of tests locally, you can use the
 `test/runner.rb` helper script:

@@ -18,10 +18,7 @@ tasks:
   - setup: |
       cd natalie
       doas ln -sf /usr/local/bin/ruby31 /usr/local/bin/ruby
-      doas ln -sf /usr/local/bin/bundle31 /usr/local/bin/bundle
       doas ln -sf /usr/local/bin/rake31 /usr/local/bin/rake
-      bundle config set deployment 'true'
-      bundle install
   - build: |
       cd natalie
       rake

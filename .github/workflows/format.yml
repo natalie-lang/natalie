@@ -20,11 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-      - name: install dependencies
-        run: nix develop -c bundle install
       - name: show formatter version
         run: nix develop -c clang-format --version && nix develop -c rustfmt --version
       - name: format
-        run: nix develop -c bundle exec rake format
+        run: nix develop -c rake format
       - name: check that nothing changed
         run: git diff --exit-code

@@ -45,11 +45,10 @@ jobs:
           rustup default stable
       - name: Build and install from source
         run: |
-          bundle install
-          bundle exec rake install PREFIX="$RUNNER_TEMP/Natalie Test" BINDIR="$RUNNER_TEMP/bin"
+          rake install PREFIX="$RUNNER_TEMP/Natalie Test" BINDIR="$RUNNER_TEMP/bin"
           test "$(readlink "$RUNNER_TEMP/bin/natalie")" = "$RUNNER_TEMP/Natalie Test/bin/natalie"
           test "$(readlink "$RUNNER_TEMP/bin/natalie-gem")" = "$RUNNER_TEMP/Natalie Test/bin/natalie-gem"
-          bundle exec rake package OUTPUT="$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz"
+          rake package OUTPUT="$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz"
           mv build "$RUNNER_TEMP/source-build"
       - name: Run the compiler and gem installer from the release tarball
         run: |
