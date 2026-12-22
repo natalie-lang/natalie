@@ -154,6 +154,30 @@ class RubyGemsTest < Minitest::Test
     end
   end
 
+  def test_extension_configuration_can_activate_an_installed_dependency
+    skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir do |dir|
+      home, source, destination = %w[gems source destination].map { |name| File.join(dir, name) }
+      FileUtils.mkdir_p([source, destination])
+      install_gem(home, 'natalie_build_dependency', '1.0', 'BuildDependency = :ready')
+      File.write(File.join(source, 'extconf.rb'), <<~'RUBY')
+        require 'mkmf'
+        requirement = '~> 1.0'
+        gem 'natalie_build_dependency', requirement
+        require 'natalie_build_dependency'
+        abort 'dependency did not load' unless BuildDependency == :ready
+        create_makefile('build_fixture')
+      RUBY
+      File.write(File.join(source, 'build_fixture.c'), 'void Init_build_fixture(void) {}')
+      builder = File.join(ROOT, 'exe/natalie-gem-extension.rb')
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      stdout, stderr, status = run_cli('--disable-gems', builder, source, destination, 'build-fixture', source, env:)
+      assert status.success?, stdout + stderr
+      assert File.file?(File.join(destination, 'build_fixture.natext'))
+    end
+  end
+
   def test_generated_gem_executable_runs_the_requested_version_with_natalie
     skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
 

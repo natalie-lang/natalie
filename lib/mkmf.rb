@@ -354,6 +354,7 @@ $INCFLAGS = "-I. -I#{MakeMakefile::HEADERS.shellescape}"
 $LOCAL_LIBS = ''
 $libs = ''
 $LIBPATH = []
+$LIBEXT = MakeMakefile::CONFIG.fetch('LIBEXT')
 $VPATH = []
 $defs = []
 $arg_config = []
