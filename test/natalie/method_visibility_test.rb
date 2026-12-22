@@ -17,6 +17,10 @@ class Foo
     protected_foo
   end
 
+  def call_protected_on(other)
+    other.protected_foo
+  end
+
   private
 
   def private_foo
@@ -177,6 +181,10 @@ describe 'method visibility' do
 
     it 'is visible from inside a subclass calling the method on another object (not self)' do
       Bar.new.public_bar_calling_protected_foo_on_another_object.should == 'protected'
+    end
+
+    it 'is visible to the defining class when the receiver inherits it' do
+      Foo.new.call_protected_on(Bar.new).should == 'protected'
     end
   end
 
