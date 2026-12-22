@@ -802,6 +802,8 @@ VALUE rb_define_class_under(VALUE parent, const char *name, VALUE superclass) {
     return define_type(parent, name, superclass, false);
 }
 
+VALUE rb_class_inherited_p(VALUE child, VALUE parent) { return rb_funcall(child, rb_intern("<="), 1, parent); }
+
 void rb_alias(VALUE owner, ID alias, ID name) {
     VALUE result;
     nat_rust_gc_unlock();
@@ -819,14 +821,11 @@ VALUE rb_const_get(VALUE parent, ID name) { return rb_funcall(parent, rb_intern(
 VALUE rb_const_get_at(VALUE parent, ID name) { return rb_funcall(parent, rb_intern("const_get"), 2, name, Qfalse); }
 VALUE rb_obj_alloc(VALUE klass) { return rb_funcall(klass, rb_intern("allocate"), 0); }
 VALUE rb_obj_dup(VALUE value) { return rb_funcallv(value, rb_intern("dup"), 0, NULL); }
-VALUE rb_struct_define_under(VALUE owner, const char *name, ...) {
+static VALUE new_struct(va_list args) {
     volatile VALUE members = rb_ary_new();
-    va_list args;
-    va_start(args, name);
     const char *member;
     while ((member = va_arg(args, const char *)))
         rb_ary_push(members, ID2SYM(rb_intern(member)));
-    va_end(args);
     long count = RARRAY_LEN(members);
     VALUE temporary;
     VALUE *values = ALLOCV_N(VALUE, temporary, count);
@@ -834,7 +833,25 @@ VALUE rb_struct_define_under(VALUE owner, const char *name, ...) {
         values[index] = RARRAY_AREF(members, index);
     VALUE klass = rb_funcallv(rb_cStruct, rb_intern("new"), count, values);
     ALLOCV_END(temporary);
+    return klass;
+}
+
+VALUE rb_struct_define_under(VALUE owner, const char *name, ...) {
+    va_list args;
+    va_start(args, name);
+    VALUE klass = new_struct(args);
+    va_end(args);
     rb_define_const(owner, name, klass);
+    return klass;
+}
+
+VALUE rb_struct_define(const char *name, ...) {
+    va_list args;
+    va_start(args, name);
+    VALUE klass = new_struct(args);
+    va_end(args);
+    if (name)
+        rb_define_const(rb_cStruct, name, klass);
     return klass;
 }
 
@@ -1276,6 +1293,8 @@ void rb_hash_set_ifnone(VALUE hash, VALUE value) {
 }
 
 VALUE rb_hash_aref(VALUE hash, VALUE key) { return rb_funcall(hash, rb_intern("[]"), 1, key); }
+VALUE rb_hash_clear(VALUE hash) { return rb_funcall(hash, rb_intern("clear"), 0); }
+VALUE rb_hash_dup(VALUE hash) { return rb_obj_dup(hash); }
 extern uint32_t nat_cext_hash_lookup(void *, VALUE, VALUE, VALUE, VALUE *);
 VALUE rb_hash_lookup2(VALUE hash, VALUE key, VALUE fallback) {
     VALUE result;
@@ -1509,6 +1528,10 @@ VALUE rb_enc_interned_str(const char *bytes, long length, rb_encoding *encoding)
 
 VALUE rb_enc_interned_str_cstr(const char *text, rb_encoding *encoding) {
     return rb_enc_interned_str(text, strlen(text), encoding);
+}
+
+ID rb_intern3(const char *bytes, long length, rb_encoding *encoding) {
+    return SYM2ID(rb_str_intern(rb_enc_str_new(bytes, length, encoding)));
 }
 
 rb_encoding *rb_locale_encoding(void) { return rb_find_encoding(rb_str_new_cstr("locale")); }
@@ -2514,6 +2537,24 @@ typedef struct {
 static VALUE convert_string(VALUE raw) {
     const Conversion *conversion = (const Conversion *)(uintptr_t)raw;
     return rb_econv_str_convert(conversion->converter, conversion->string, 0);
+}
+
+VALUE rb_str_encode(VALUE value, VALUE encoding, int flags, VALUE options) {
+    if (!flags && NIL_P(options))
+        return rb_funcall(value, rb_intern("encode"), 1, encoding);
+
+    rb_encoding *destination = rb_find_encoding(encoding);
+    rb_encoding *source = rb_enc_get(value);
+    rb_econv_t *converter = rb_econv_open_opts(rb_enc_name(source), rb_enc_name(destination), flags, options);
+    if (!converter)
+        rb_raise(nat_c_core_class("Encoding::ConverterNotFoundError"), "code converter not found (%s to %s)", rb_enc_name(source), rb_enc_name(destination));
+    Conversion conversion = { converter, value };
+    int state;
+    VALUE result = rb_protect(convert_string, (VALUE)(uintptr_t)&conversion, &state);
+    rb_econv_close(converter);
+    if (state)
+        rb_jump_tag(state);
+    return result;
 }
 
 VALUE rb_str_conv_enc_opts(VALUE string, rb_encoding *source, rb_encoding *destination, int flags, VALUE options) {

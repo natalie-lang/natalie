@@ -195,6 +195,7 @@ int rb_type(VALUE value);
 #define FIX2LONG(value) (((int64_t)(value)) >> 1)
 #define RB_FIX2LONG(value) FIX2LONG(value)
 #define FIX2INT(value) ((int)FIX2LONG(value))
+#define FIX2ULONG(value) ((unsigned long)FIX2LONG(value))
 #define LONG2FIX(value) ((((VALUE)(value)) << 1) | 1)
 #define LONG2NUM(value) nat_c_signed(value)
 #define ULONG2NUM(value) nat_c_unsigned(value)
@@ -225,6 +226,11 @@ VALUE rb_big_cmp(VALUE left, VALUE right);
 VALUE rb_big2str(VALUE value, int base);
 bool rb_big_negative_p(VALUE value);
 #define RBIGNUM_NEGATIVE_P(value) rb_big_negative_p(value)
+#define RBIGNUM_POSITIVE_P(value) (!RBIGNUM_NEGATIVE_P(value))
+#define rb_big2ll(value) NUM2LL(value)
+#define rb_big2ull(value) NUM2ULL(value)
+#define rb_ll2inum(value) LL2NUM(value)
+#define rb_ull2inum(value) ULL2NUM(value)
 #define INTEGER_PACK_MSWORD_FIRST 0x01
 #define INTEGER_PACK_LSWORD_FIRST 0x02
 #define INTEGER_PACK_MSBYTE_FIRST 0x10
@@ -279,6 +285,7 @@ int rb_integer_pack(VALUE value, void *words, size_t word_count, size_t word_siz
 #define STRNCASECMP strncasecmp
 #define STRTOUL strtoul
 #define RB_LIKELY(value) __builtin_expect(!!(value), 1)
+#define RB_UNLIKELY(value) __builtin_expect(!!(value), 0)
 #define MEMCPY(dest, src, type, count) memcpy((dest), (src), sizeof(type) * (count))
 #define MEMMOVE(dest, src, type, count) memmove((dest), (src), sizeof(type) * (count))
 #define MEMZERO(dest, type, count) memset((dest), 0, sizeof(type) * (count))
@@ -286,6 +293,9 @@ int rb_integer_pack(VALUE value, void *words, size_t word_count, size_t word_siz
 
 VALUE nat_c_core_class(const char *name);
 #define rb_cObject nat_c_core_class("Object")
+#define rb_cBasicObject nat_c_core_class("BasicObject")
+#define rb_cInteger nat_c_core_class("Integer")
+#define rb_cSymbol nat_c_core_class("Symbol")
 #define rb_cEncoding nat_c_core_class("Encoding")
 #define rb_cArray nat_c_core_class("Array")
 #define rb_cHash nat_c_core_class("Hash")
@@ -306,6 +316,7 @@ VALUE nat_c_core_class(const char *name);
 #define rb_eNoMemError nat_c_core_class("NoMemoryError")
 #define rb_eRuntimeError nat_c_core_class("RuntimeError")
 #define rb_eNoMethodError nat_c_core_class("NoMethodError")
+#define rb_eFrozenError nat_c_core_class("FrozenError")
 #define rb_eEOFError nat_c_core_class("EOFError")
 #define rb_eRangeError nat_c_core_class("RangeError")
 #define rb_eFloatDomainError nat_c_core_class("FloatDomainError")
@@ -319,6 +330,8 @@ VALUE nat_c_core_class(const char *name);
 VALUE nat_c_dispatch_class(VALUE value);
 #define RBASIC_CLASS(value) nat_c_dispatch_class(value)
 #define CLASS_OF(value) nat_c_dispatch_class(value)
+#define rb_class_of(value) CLASS_OF(value)
+VALUE rb_class_inherited_p(VALUE child, VALUE parent);
 
 VALUE rb_define_module(const char *name);
 VALUE rb_define_module_under(VALUE parent, const char *name);
@@ -349,6 +362,7 @@ void rb_obj_call_init(VALUE object, int argc, const VALUE *argv);
 VALUE rb_class_new_instance(int argc, const VALUE *argv, VALUE klass);
 VALUE rb_struct_new(VALUE klass, ...);
 VALUE rb_struct_define_under(VALUE owner, const char *name, ...);
+VALUE rb_struct_define(const char *name, ...);
 VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE receiver);
 #define RB_NO_KEYWORDS 0
 #define RB_PASS_KEYWORDS 1
@@ -447,6 +461,9 @@ st_index_t rb_memhash(const void *bytes, long length);
 size_t nat_c_hash_len(VALUE value);
 #define RHASH_SIZE(value) nat_c_hash_len(value)
 void rb_hash_foreach(VALUE hash, int (*callback)(VALUE, VALUE, VALUE), VALUE argument);
+VALUE rb_hash_dup(VALUE hash);
+VALUE rb_hash_clear(VALUE hash);
+#define rb_hash_freeze(value) rb_obj_freeze(value)
 
 VALUE rb_str_new(const char *bytes, long length);
 VALUE rb_str_new2(const char *text);
