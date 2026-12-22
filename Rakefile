@@ -776,6 +776,7 @@ file 'build/runtime.rs.o' => %w[
        src/thread/queue.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
+       src/weak_map.rs
        .build
        Rakefile
        build/generated/bindings.rs

@@ -1200,9 +1200,11 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
         unsafe { mark_cells(stack) }
     };
     // Remove weak references before sweep can reuse their slots.
-    crate::string_object::retain_interned_strings(|value| {
+    let mut marked = |value: Value| {
         worklist.find_slot(value.to_bits() as usize).is_some_and(|(block, slot)| unsafe { (*block).slots.marks.contains(slot) })
-    });
+    };
+    crate::string_object::retain_interned_strings(&mut marked);
+    crate::weak_map::retain_live(marked);
     let mark_end = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     while let Some(cell) = worklist.stack_cells.pop() {
         unsafe { stack_mark_bit(cell, stack_mark_offset).write(false) };

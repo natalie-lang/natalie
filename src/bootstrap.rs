@@ -281,6 +281,9 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let comparable = boot.named_module(object, c"Comparable")?;
     boot.include(symbol, comparable)?;
     let enumerable = boot.named_module(object, c"Enumerable")?;
+    let object_space = boot.named_module(object, c"ObjectSpace")?;
+    let weak_map = boot.named_class(object_space, object, c"WeakMap", None)?;
+    boot.include(weak_map, enumerable)?;
     let enumerator = boot.named_class(object, object, c"Enumerator", Some(ENUMERATOR))?;
     set_class_at(
         BuiltinClass::ArithmeticSequence,

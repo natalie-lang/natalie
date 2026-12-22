@@ -87,6 +87,7 @@ mod time_object;
 mod top_level;
 mod value;
 mod void_p_object;
+mod weak_map;
 
 use args::Args;
 use core::ffi::{c_void, CStr};

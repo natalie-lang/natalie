@@ -1616,7 +1616,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/objectspace/each_object_spec.rb
 - [ ] core/objectspace/garbage_collect_spec.rb
 - [ ] core/objectspace/undefine_finalizer_spec.rb
-- [ ] core/objectspace/weakmap_spec.rb
+- [x] core/objectspace/weakmap_spec.rb
 
 ### core/objectspace/weakkeymap
 
@@ -1630,21 +1630,21 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### core/objectspace/weakmap
 
-- [ ] core/objectspace/weakmap/delete_spec.rb
-- [ ] core/objectspace/weakmap/each_key_spec.rb
-- [ ] core/objectspace/weakmap/each_pair_spec.rb
-- [ ] core/objectspace/weakmap/each_spec.rb
-- [ ] core/objectspace/weakmap/each_value_spec.rb
-- [ ] core/objectspace/weakmap/element_reference_spec.rb
-- [ ] core/objectspace/weakmap/element_set_spec.rb
-- [ ] core/objectspace/weakmap/include_spec.rb
-- [ ] core/objectspace/weakmap/inspect_spec.rb
-- [ ] core/objectspace/weakmap/key_spec.rb
-- [ ] core/objectspace/weakmap/keys_spec.rb
-- [ ] core/objectspace/weakmap/length_spec.rb
-- [ ] core/objectspace/weakmap/member_spec.rb
-- [ ] core/objectspace/weakmap/size_spec.rb
-- [ ] core/objectspace/weakmap/values_spec.rb
+- [x] core/objectspace/weakmap/delete_spec.rb
+- [x] core/objectspace/weakmap/each_key_spec.rb
+- [x] core/objectspace/weakmap/each_pair_spec.rb
+- [x] core/objectspace/weakmap/each_spec.rb
+- [x] core/objectspace/weakmap/each_value_spec.rb
+- [x] core/objectspace/weakmap/element_reference_spec.rb
+- [x] core/objectspace/weakmap/element_set_spec.rb
+- [x] core/objectspace/weakmap/include_spec.rb
+- [x] core/objectspace/weakmap/inspect_spec.rb
+- [x] core/objectspace/weakmap/key_spec.rb
+- [x] core/objectspace/weakmap/keys_spec.rb
+- [x] core/objectspace/weakmap/length_spec.rb
+- [x] core/objectspace/weakmap/member_spec.rb
+- [x] core/objectspace/weakmap/size_spec.rb
+- [x] core/objectspace/weakmap/values_spec.rb
 
 ### core/proc
 
@@ -2480,7 +2480,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] language/constants_spec.rb
 - [-] language/def_spec.rb
 - [-] language/defined_spec.rb
-- [-] language/delegation_spec.rb
+- [x] language/delegation_spec.rb
 - [-] language/encoding_spec.rb
 - [x] language/ensure_spec.rb
 - [-] language/execution_spec.rb
