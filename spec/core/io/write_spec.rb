@@ -111,12 +111,10 @@ describe "IO#write on a file" do
   end
 
   it "ignores the 'bom|' prefix" do
-    NATFIXME 'ignores the \'bom|\' prefix', exception: ArgumentError, message: 'unknown encoding name - bom|utf-8' do
-      File.open(@filename, "w", encoding: 'bom|utf-8') do |file|
-        file.write("hi")
-      end
-      File.binread(@filename).should == "hi"
+    File.open(@filename, "w", encoding: 'bom|utf-8') do |file|
+      file.write("hi")
     end
+    File.binread(@filename).should == "hi"
   end
 
   it "raises a invalid byte sequence error if invalid bytes are being written" do

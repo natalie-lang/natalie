@@ -602,51 +602,39 @@ end
 
 describe "IO.read with BOM" do
   it "reads a file without a bom" do
-    NATFIXME 'reads a file without a bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
-      name = fixture __FILE__, "no_bom_UTF-8.txt"
-      result = File.read(name, mode: "rb:BOM|utf-8")
-      result.force_encoding("binary").should == "UTF-8\n"
-    end
+    name = fixture __FILE__, "no_bom_UTF-8.txt"
+    result = File.read(name, mode: "rb:BOM|utf-8")
+    result.force_encoding("binary").should == "UTF-8\n"
   end
 
   it "reads a file with a utf-8 bom" do
-    NATFIXME 'reads a file with a utf-8 bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-16le' do
-      name = fixture __FILE__, "bom_UTF-8.txt"
-      result = File.read(name, mode: "rb:BOM|utf-16le")
-      result.force_encoding("binary").should == "UTF-8\n"
-    end
+    name = fixture __FILE__, "bom_UTF-8.txt"
+    result = File.read(name, mode: "rb:BOM|utf-16le")
+    result.force_encoding("binary").should == "UTF-8\n"
   end
 
   it "reads a file with a utf-16le bom" do
-    NATFIXME 'reads a file with a utf-16le bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
-      name = fixture __FILE__, "bom_UTF-16LE.txt"
-      result = File.read(name, mode: "rb:BOM|utf-8")
-      result.force_encoding("binary").should == "U\x00T\x00F\x00-\x001\x006\x00L\x00E\x00\n\x00"
-    end
+    name = fixture __FILE__, "bom_UTF-16LE.txt"
+    result = File.read(name, mode: "rb:BOM|utf-8")
+    result.force_encoding("binary").should == "U\x00T\x00F\x00-\x001\x006\x00L\x00E\x00\n\x00"
   end
 
   it "reads a file with a utf-16be bom" do
-    NATFIXME 'reads a file with a utf-16be bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
-      name = fixture __FILE__, "bom_UTF-16BE.txt"
-      result = File.read(name, mode: "rb:BOM|utf-8")
-      result.force_encoding("binary").should == "\x00U\x00T\x00F\x00-\x001\x006\x00B\x00E\x00\n"
-    end
+    name = fixture __FILE__, "bom_UTF-16BE.txt"
+    result = File.read(name, mode: "rb:BOM|utf-8")
+    result.force_encoding("binary").should == "\x00U\x00T\x00F\x00-\x001\x006\x00B\x00E\x00\n"
   end
 
   it "reads a file with a utf-32le bom" do
-    NATFIXME 'reads a file with a utf-32le bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
-      name = fixture __FILE__, "bom_UTF-32LE.txt"
-      result = File.read(name, mode: "rb:BOM|utf-8")
-      result.force_encoding("binary").should == "U\x00\x00\x00T\x00\x00\x00F\x00\x00\x00-\x00\x00\x003\x00\x00\x002\x00\x00\x00L\x00\x00\x00E\x00\x00\x00\n\x00\x00\x00"
-    end
+    name = fixture __FILE__, "bom_UTF-32LE.txt"
+    result = File.read(name, mode: "rb:BOM|utf-8")
+    result.force_encoding("binary").should == "U\x00\x00\x00T\x00\x00\x00F\x00\x00\x00-\x00\x00\x003\x00\x00\x002\x00\x00\x00L\x00\x00\x00E\x00\x00\x00\n\x00\x00\x00"
   end
 
   it "reads a file with a utf-32be bom" do
-    NATFIXME 'reads a file with a utf-32be bom', exception: ArgumentError, message: 'unknown encoding name - BOM|utf-8' do
-      name = fixture __FILE__, "bom_UTF-32BE.txt"
-      result = File.read(name, mode: "rb:BOM|utf-8")
-      result.force_encoding("binary").should == "\x00\x00\x00U\x00\x00\x00T\x00\x00\x00F\x00\x00\x00-\x00\x00\x003\x00\x00\x002\x00\x00\x00B\x00\x00\x00E\x00\x00\x00\n"
-    end
+    name = fixture __FILE__, "bom_UTF-32BE.txt"
+    result = File.read(name, mode: "rb:BOM|utf-8")
+    result.force_encoding("binary").should == "\x00\x00\x00U\x00\x00\x00T\x00\x00\x00F\x00\x00\x00-\x00\x00\x003\x00\x00\x002\x00\x00\x00B\x00\x00\x00E\x00\x00\x00\n"
   end
 end
 

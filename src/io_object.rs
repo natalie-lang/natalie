@@ -582,6 +582,46 @@ fn read_bytes(env: crate::env::EnvRef, receiver: Value, count: usize) -> RubyRes
     Ok(output)
 }
 
+fn file_bom_encoding(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Option<Value>> {
+    const MARKS: [(&[u8], &[u8]); 5] = [
+        (b"\x00\x00\xfe\xff", b"UTF-32BE"),
+        (b"\xff\xfe\x00\x00", b"UTF-32LE"),
+        (b"\xef\xbb\xbf", b"UTF-8"),
+        (b"\xfe\xff", b"UTF-16BE"),
+        (b"\xff\xfe", b"UTF-16LE"),
+    ];
+    if state_of(receiver).fmode & FMODE_READABLE == 0 {
+        return Ok(None);
+    }
+
+    let mut prefix = [0; 4];
+    let mut count = 0;
+    while MARKS.iter().any(|(mark, _)| mark.len() > count && mark.starts_with(&prefix[..count])) {
+        let byte = read_bytes(env, receiver, 1)?;
+        let Some(&byte) = byte.first() else { break };
+        prefix[count] = byte;
+        count += 1;
+    }
+    let matched = MARKS.iter().find(|(mark, _)| prefix[..count].starts_with(mark));
+    let consumed = matched.map_or(0, |(mark, _)| mark.len());
+    if consumed < count {
+        prepend_pending(receiver, &prefix[consumed..count])?;
+    }
+    Ok(matched.map(|(_, name)| Value::from_bits(crate::encoding::encoding_named(name) as u64)))
+}
+
+pub(crate) fn set_file_encoding_from_bom(env: crate::env::EnvRef, receiver: Value, internal: Value) -> RubyResult<()> {
+    if let Some(external) = file_bom_encoding(env, receiver)? {
+        set_encoding(env, receiver, Some(external), Some(internal))?;
+    }
+    Ok(())
+}
+
+crate::rust_call::rust_call!(nat_rust_io_apply_file_bom, |env, _, args| {
+    set_file_encoding_from_bom(env, args.get(0), args.get(1))?;
+    Ok(Value::NIL)
+});
+
 // The encoding of strings read from the stream. IO#external_encoding falls
 // back to the default external encoding.
 fn read_encoding(env: crate::env::EnvRef, receiver: Value) -> RubyResult<*mut c_void> {

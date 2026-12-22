@@ -65,12 +65,13 @@ class IO
   end
 
   def self.read(name, length = nil, offset = nil, **options)
-    external, internal, readable = rust_call!('nat_rust_io_read_options', options)
+    external, internal, readable, bom = rust_call!('nat_rust_io_read_options', options)
     raise IOError, 'not opened for reading' unless readable
     raise NotImplementedError, 'no support for pipe in IO.read' if name.is_a?(String) && name.start_with?('|')
     file = File.new(name)
     begin
       file.set_encoding(external, internal)
+      rust_call!('nat_rust_io_apply_file_bom', file, internal) if bom
       unless offset.nil?
         raise ArgumentError, "negative offset #{offset.inspect} given" if offset.is_a?(Integer) && offset.negative?
         file.pos = offset

@@ -184,6 +184,20 @@ fn slice(env: crate::env::EnvRef, string: Value, start: usize, length: usize) ->
     send(env, string, c"byteslice", &[Value::from_fixnum(start as i64), Value::from_fixnum(length as i64)])
 }
 
+fn set_external_encoding(env: crate::env::EnvRef, name: Value, options: &mut OpenOptions, allow_bom: bool) -> RubyResult<()> {
+    if crate::object::is_encoding(name) {
+        options.external_encoding = name.to_bits() as *mut c_void;
+        return Ok(());
+    }
+    let name = coerce_value(env, name, ValueConversion::String)?;
+    let bytes = string_bytes(name);
+    let with_bom = allow_bom && bytes.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bom|"));
+    let name = if with_bom { slice(env, name, 4, bytes.len() - 4)? } else { name };
+    options.bom = with_bom;
+    options.external_encoding = find_encoding(env, name)?;
+    Ok(())
+}
+
 fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOptions, allow_bom: bool) -> RubyResult<()> {
     if mode.is_nil() {
         return Ok(());
@@ -221,14 +235,8 @@ fn parse_mode_object(env: crate::env::EnvRef, mode: Value, options: &mut OpenOpt
     let has_internal = access.has_internal && access.internal_length > 0;
     let has_external = access.has_external && (access.external_length > 0 || has_internal);
     if has_external {
-        let start = access.external_start;
-        let end = start.wrapping_add(access.external_length);
-        let encoding = &bytes[start..end];
-        let prefix = allow_bom && encoding.get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"bom|"));
-        options.bom = prefix;
-        let start = if prefix { start.wrapping_add(4) } else { start };
-        let name = slice(env, mode, start, end.wrapping_sub(start))?;
-        options.external_encoding = find_encoding(env, name)?;
+        let name = slice(env, mode, access.external_start, access.external_length)?;
+        set_external_encoding(env, name, options, allow_bom)?;
     }
     // An explicit "-" disables conversion to an internal encoding.
     if has_internal && !(access.internal_length == 1 && byte(bytes, access.internal_start) == b'-') {
@@ -258,6 +266,10 @@ fn ignoring_encoding(env: crate::env::EnvRef, encoding: Value, used: &CStr) -> R
 
 pub(crate) fn parse_open_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
     parse_options(env, mode, kwargs, options, false)
+}
+
+pub(crate) fn parse_file_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
+    parse_options(env, mode, kwargs, options, true)
 }
 
 pub(crate) fn parse_stringio_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &mut OpenOptions) -> RubyResult<()> {
@@ -296,14 +308,14 @@ fn parse_options(env: crate::env::EnvRef, mode: Value, kwargs: Value, options: &
                 let internal = send(env, parts, c"[]", &[Value::from_fixnum(1)])?;
                 options.internal_encoding = find_encoding(env, internal)?;
             }
-            options.external_encoding = find_encoding(env, name)?;
+            set_external_encoding(env, name, options, allow_bom)?;
         }
     }
     if let Some(encoding) = take(env, kwargs, c"external_encoding")?.filter(|value| !value.is_nil()) {
         if !options.external_encoding.is_null() {
             return argument_error(env, text(c"encoding specified twice")?);
         }
-        options.external_encoding = find_encoding(env, encoding)?;
+        set_external_encoding(env, encoding, options, allow_bom)?;
     }
     if let Some(encoding) = take(env, kwargs, c"internal_encoding")?.filter(|value| !value.is_nil()) {
         if !options.internal_encoding.is_null() {
@@ -385,15 +397,16 @@ extern "C" {
     fn open(path: *const core::ffi::c_char, flags: i32, ...) -> i32;
 }
 
-// IO.read's keywords: [external_encoding, internal_encoding, readable].
+// IO.read's keywords: [external_encoding, internal_encoding, readable, bom].
 crate::rust_call::rust_call!(nat_rust_io_read_options, |env, _, args| {
     let mut options = empty_options();
-    parse_open_options(env, Value::NIL, args.get(0), &mut options)?;
+    parse_file_options(env, Value::NIL, args.get(0), &mut options)?;
     let readable = options.flags & ACCESS_MODE != WRITE_ONLY;
-    let (_, array) = Gc::<ArrayObject>::create(3)?;
+    let (_, array) = Gc::<ArrayObject>::create(4)?;
     send(env, array, c"<<", &[encoding_value(options.external_encoding)])?;
     send(env, array, c"<<", &[encoding_value(options.internal_encoding)])?;
     send(env, array, c"<<", &[Value::from_bool(readable)])?;
+    send(env, array, c"<<", &[Value::from_bool(options.bom)])?;
     Ok(array)
 });
 
