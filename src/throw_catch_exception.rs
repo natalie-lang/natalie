@@ -7,12 +7,14 @@ use core::ffi::c_void;
 pub(crate) enum ThrowData {
     Tagged { tag: Value, value: Value },
     Jump { target: i64, value: Value, is_return: bool },
+    Fatal { exception: Value },
 }
 
 impl ThrowData {
     fn value(self) -> Value {
         match self {
             Self::Tagged { value, .. } | Self::Jump { value, .. } => value,
+            Self::Fatal { exception } => exception,
         }
     }
 
@@ -62,6 +64,10 @@ pub(crate) fn new_exit(tag: Value, value: Value) -> RubyExit {
 
 pub(crate) fn jump(target: i64, value: Value, is_return: bool) -> RubyExit {
     ThrowData::Jump { target, value, is_return }.exit()
+}
+
+pub(crate) fn fatal(exception: Value) -> RubyExit {
+    ThrowData::Fatal { exception }.exit()
 }
 
 // A RubyThrow payload always points to an immutable ThrowCell.

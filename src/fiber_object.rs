@@ -755,6 +755,7 @@ pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit
         crate::throw_catch_exception::ThrowData::Jump { value, is_return, .. } => {
             crate::exception_object::local_jump_error(env, value, is_return)
         }
+        crate::throw_catch_exception::ThrowData::Fatal { exception } => return exception.to_bits(),
         _ => crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]),
     };
     match error {

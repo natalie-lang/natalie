@@ -136,6 +136,16 @@ static VALUE unsigned_integer(VALUE self, VALUE value) {
     return ULL2NUM(NUM2ULL(value));
 }
 
+static VALUE checked_ushort(VALUE self, VALUE value) {
+    (void)self;
+    return UINT2NUM(NUM2USHORT(value));
+}
+
+static VALUE coerce_add(VALUE self, VALUE left, VALUE right) {
+    (void)self;
+    return rb_num_coerce_bin(left, right, '+');
+}
+
 static VALUE native_string_buffer(VALUE self) {
     (void)self;
     VALUE buffer = rb_str_buf_new(64);
@@ -246,6 +256,8 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "blocking_wait", (void *)blocking_wait, 0);
     rb_define_singleton_method(owner, "convert_chunks", (void *)convert_chunks, 2);
     rb_define_singleton_method(owner, "unsigned_integer", (void *)unsigned_integer, 1);
+    rb_define_singleton_method(owner, "checked_ushort", (void *)checked_ushort, 1);
+    rb_define_singleton_method(owner, "coerce_add", (void *)coerce_add, 2);
     rb_define_singleton_method(owner, "native_string_buffer", (void *)native_string_buffer, 0);
     rb_define_singleton_method(owner, "append_encoded", (void *)append_encoded, 2);
     rb_define_singleton_method(owner, "locked_string", (void *)locked_string, 1);

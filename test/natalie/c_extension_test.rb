@@ -140,6 +140,24 @@ describe 'C extension calls' do
     -> { CExtensionFixture.unsigned_integer(maximum + 1) }.should raise_error(RangeError)
   end
 
+  it 'checks the bounds of unsigned shorts for native callers' do
+    CExtensionFixture.checked_ushort(65_535).should == 65_535
+    CExtensionFixture.checked_ushort(-32_768).should == 32_768
+    -> { CExtensionFixture.checked_ushort(65_536) }.should raise_error(RangeError)
+    -> { CExtensionFixture.checked_ushort(-32_769) }.should raise_error(RangeError)
+  end
+
+  it 'applies native arithmetic to the pair returned by coerce' do
+    right = Object.new
+    def right.coerce(left) = [left, 3]
+
+    CExtensionFixture.coerce_add(2, right).should == 5
+    -> { CExtensionFixture.coerce_add(2, Object.new) }.should raise_error(TypeError)
+    def right.coerce(left) = [left]
+
+    -> { CExtensionFixture.coerce_add(2, right) }.should raise_error(TypeError, 'coerce must return [x, y]')
+  end
+
   it 'grows a native string buffer without overwriting bytes written by C' do
     CExtensionFixture.native_string_buffer.should == 'ab'
   end

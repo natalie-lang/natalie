@@ -648,6 +648,16 @@ extern "C" fn nat_cext_integer_negative(value: Value) -> bool {
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_big_to_string(env: EnvRef, value: Value, base: c_int, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::integer_methods::format_integer(env, value, base), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_fatal(exception: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(Err(crate::throw_catch_exception::fatal(exception)), payload)
+}
+
+#[no_mangle]
 extern "C" fn nat_cext_integer_negative_power_of_two(value: Value) -> bool {
     if let Some(number) = value.as_fixnum() {
         return number < 0 && number.unsigned_abs().is_power_of_two();

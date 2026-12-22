@@ -1183,6 +1183,7 @@ static uint64_t unsigned_integer(VALUE value, unsigned int width) {
 unsigned long long rb_num2ull(VALUE value) { return unsigned_integer(value, sizeof(unsigned long long) * CHAR_BIT); }
 unsigned long rb_num2ulong(VALUE value) { return unsigned_integer(value, sizeof(unsigned long) * CHAR_BIT); }
 unsigned int rb_num2uint(VALUE value) { return unsigned_integer(value, sizeof(unsigned int) * CHAR_BIT); }
+unsigned short rb_num2ushort(VALUE value) { return unsigned_integer(value, sizeof(unsigned short) * CHAR_BIT); }
 
 int rb_long2int(long value) {
     if (value < INT_MIN || value > INT_MAX)
@@ -1360,16 +1361,45 @@ int rb_cmpint(VALUE result, VALUE left, VALUE right) {
     return RTEST(rb_funcall(result, rb_intern("<"), 1, INT2FIX(0))) ? -1 : 0;
 }
 
-VALUE rb_num_coerce_cmp(VALUE left, VALUE right, ID operation) {
-    ID coerce = rb_intern("coerce");
-    if (!rb_respond_to(right, coerce))
+static VALUE numeric_coerce(VALUE left, VALUE right, bool required) {
+    VALUE pair = rb_check_funcall(right, rb_intern("coerce"), 1, &left);
+    if (pair == Qundef) {
+        if (required) {
+            VALUE description = RB_SPECIAL_CONST_P(right) || RB_SYMBOL_P(right) || RB_FLOAT_TYPE_P(right)
+                ? rb_inspect(right)
+                : rb_obj_class(right);
+            rb_raise(rb_eTypeError, "%V can't be coerced into %V", description, rb_obj_class(left));
+        }
         return Qnil;
-    VALUE pair = rb_funcall(right, coerce, 1, left);
-    if (NIL_P(pair))
+    }
+    if (!required && NIL_P(pair))
         return Qnil;
     if (!RB_TYPE_P(pair, T_ARRAY) || RARRAY_LEN(pair) != 2)
         rb_raise(rb_eTypeError, "coerce must return [x, y]");
+    return pair;
+}
+
+VALUE rb_num_coerce_cmp(VALUE left, VALUE right, ID operation) {
+    VALUE pair = numeric_coerce(left, right, false);
+    if (NIL_P(pair))
+        return Qnil;
     return rb_funcall(RARRAY_AREF(pair, 0), operation, 1, RARRAY_AREF(pair, 1));
+}
+
+VALUE rb_num_coerce_bin(VALUE left, VALUE right, ID operation) {
+    VALUE pair = numeric_coerce(left, right, true);
+    return rb_funcall(RARRAY_AREF(pair, 0), operation, 1, RARRAY_AREF(pair, 1));
+}
+
+VALUE rb_num_coerce_relop(VALUE left, VALUE right, ID operation) {
+    VALUE result = rb_num_coerce_cmp(left, right, operation);
+    if (NIL_P(result))
+        rb_cmpint(result, left, right);
+    return result;
+}
+
+VALUE rb_Rational(VALUE numerator, VALUE denominator) {
+    return rb_rational_new2(numerator, denominator);
 }
 
 VALUE rb_rational_new2(VALUE numerator, VALUE denominator) {
@@ -1971,6 +2001,19 @@ _Noreturn void rb_raise(VALUE klass, const char *format, ...) {
     rb_exc_raise(rb_exc_new_str(klass, message));
 }
 
+extern uint32_t nat_cext_fatal(VALUE, VALUE *);
+
+_Noreturn void rb_fatal(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    VALUE message = rb_vsprintf(format, args);
+    va_end(args);
+    VALUE exception = rb_exc_new_str(rb_eException, message);
+    VALUE result;
+    uint32_t status = nat_cext_fatal(exception, &result);
+    nat_c_extension_jump(status, result);
+}
+
 _Noreturn void rb_enc_raise(rb_encoding *encoding, VALUE klass, const char *format, ...) {
     va_list args;
     va_start(args, format);
@@ -2242,6 +2285,15 @@ extern uint32_t nat_cext_integer_bits(VALUE);
 extern bool nat_cext_integer_magnitude_bit(VALUE, uint32_t);
 extern bool nat_cext_integer_negative(VALUE);
 extern bool nat_cext_integer_negative_power_of_two(VALUE);
+extern uint32_t nat_cext_big_to_string(void *, VALUE, int, VALUE *);
+
+VALUE rb_big_cmp(VALUE left, VALUE right) { return rb_funcall(left, rb_intern("<=>"), 1, right); }
+VALUE rb_big2str(VALUE value, int base) {
+    VALUE result;
+    uint32_t status = nat_cext_big_to_string(nat_c_extension_env(), value, base, &result);
+    return nat_c_extension_outcome(status, result);
+}
+bool rb_big_negative_p(VALUE value) { return nat_cext_integer_negative(value); }
 
 size_t rb_absint_size(VALUE value, int *leading_zero_bits) {
     uint32_t bits = nat_cext_integer_bits(rb_to_int(value));

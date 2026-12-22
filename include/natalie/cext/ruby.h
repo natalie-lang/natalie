@@ -7,6 +7,7 @@
 #include <assert.h>
 #include <ctype.h>
 #include <errno.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -187,8 +188,10 @@ int rb_type(VALUE value);
 #define FIXNUM_MAX (INT64_MAX / 2)
 #define FIXNUM_MIN (INT64_MIN / 2)
 #define RB_INTEGER_TYPE_P(value) (RB_FIXNUM_P(value) || RB_TYPE_P(value, T_BIGNUM))
+#define RB_FLOAT_TYPE_P(value) RB_TYPE_P(value, T_FLOAT)
 #define RB_FLONUM_P(value) 0
 #define RB_SPECIAL_CONST_P(value) (RB_FIXNUM_P(value) || (value) <= Qtrue)
+#define rb_special_const_p(value) RB_SPECIAL_CONST_P(value)
 #define FIX2LONG(value) (((int64_t)(value)) >> 1)
 #define RB_FIX2LONG(value) FIX2LONG(value)
 #define FIX2INT(value) ((int)FIX2LONG(value))
@@ -201,11 +204,13 @@ int rb_type(VALUE value);
 #define RB_NUM2LONG(value) NUM2LONG(value)
 #define NUM2ULONG(value) rb_num2ulong(value)
 #define NUM2UINT(value) rb_num2uint(value)
+#define NUM2USHORT(value) rb_num2ushort(value)
 #define NUM2LL(value) ((long long)nat_c_to_long(value))
 #define NUM2TIMET(value) ((time_t)NUM2LL(value))
 #define NUM2ULL(value) rb_num2ull(value)
 unsigned long rb_num2ulong(VALUE value);
 unsigned int rb_num2uint(VALUE value);
+unsigned short rb_num2ushort(VALUE value);
 unsigned long long rb_num2ull(VALUE value);
 #define rb_uint2inum(value) ULONG2NUM(value)
 #define rb_int2inum(value) LONG2NUM(value)
@@ -214,7 +219,12 @@ unsigned long long rb_num2ull(VALUE value);
 #define NUM2SIZET(value) ((size_t)NUM2LONG(value))
 #define UINT2NUM(value) ULONG2NUM(value)
 #define SIZET2NUM(value) ULONG2NUM(value)
+#define SSIZET2NUM(value) LL2NUM(value)
 #define NUM2SSIZET(value) ((ssize_t)NUM2LL(value))
+VALUE rb_big_cmp(VALUE left, VALUE right);
+VALUE rb_big2str(VALUE value, int base);
+bool rb_big_negative_p(VALUE value);
+#define RBIGNUM_NEGATIVE_P(value) rb_big_negative_p(value)
 #define INTEGER_PACK_MSWORD_FIRST 0x01
 #define INTEGER_PACK_LSWORD_FIRST 0x02
 #define INTEGER_PACK_MSBYTE_FIRST 0x10
@@ -238,10 +248,13 @@ int rb_integer_pack(VALUE value, void *words, size_t word_count, size_t word_siz
 #define INT2FIX(value) LONG2FIX(value)
 #define DBL2NUM(value) rb_float_new(value)
 #define PRIsVALUE "V"
+#define PRIdVALUE PRId64
 #define PRI_SIZE_PREFIX "l"
 #define PRIuSIZE "zu"
 #define PRIdSIZE "zd"
 #define NORETURN(declaration) NAT_C_NORETURN declaration
+#define PUREFUNC(declaration) declaration __attribute__((pure))
+#define RB_UNUSED_VAR(declaration) declaration __attribute__((unused))
 #define PRINTF_ARGS(declaration, format, arguments) declaration
 #define ASSUME(condition)                          \
     do {                                           \
@@ -258,6 +271,7 @@ int rb_integer_pack(VALUE value, void *words, size_t word_count, size_t word_siz
 #define rb_isxdigit(value) isxdigit((unsigned char)(value))
 #define rb_tolower(value) tolower((unsigned char)(value))
 #define ISDIGIT(value) rb_isdigit(value)
+#define ISSPACE(value) isspace((unsigned char)(value))
 #define ISLOWER(value) islower((unsigned char)(value))
 #define ISUPPER(value) isupper((unsigned char)(value))
 #define TOLOWER(value) rb_tolower(value)
@@ -294,11 +308,14 @@ VALUE nat_c_core_class(const char *name);
 #define rb_eNoMethodError nat_c_core_class("NoMethodError")
 #define rb_eEOFError nat_c_core_class("EOFError")
 #define rb_eRangeError nat_c_core_class("RangeError")
+#define rb_eFloatDomainError nat_c_core_class("FloatDomainError")
+#define rb_eZeroDivError nat_c_core_class("ZeroDivisionError")
 #define rb_eIOError nat_c_core_class("IOError")
 #define rb_eSysStackError nat_c_core_class("SystemStackError")
 #define rb_mKernel nat_c_core_class("Kernel")
 #define rb_mEnumerable nat_c_core_class("Enumerable")
 #define rb_mComparable nat_c_core_class("Comparable")
+#define rb_define_global_function(name, function, arity) rb_define_module_function(rb_mKernel, name, function, arity)
 VALUE nat_c_dispatch_class(VALUE value);
 #define RBASIC_CLASS(value) nat_c_dispatch_class(value)
 #define CLASS_OF(value) nat_c_dispatch_class(value)
@@ -371,11 +388,16 @@ double rb_float_value(VALUE value);
 double rb_num2dbl(VALUE value);
 int rb_cmpint(VALUE result, VALUE left, VALUE right);
 VALUE rb_num_coerce_cmp(VALUE left, VALUE right, ID operation);
+VALUE rb_num_coerce_bin(VALUE left, VALUE right, ID operation);
+VALUE rb_num_coerce_relop(VALUE left, VALUE right, ID operation);
+VALUE rb_Rational(VALUE numerator, VALUE denominator);
+#define rb_Rational1(numerator) rb_Rational(numerator, INT2FIX(1))
 VALUE rb_rational_new1(VALUE numerator);
 VALUE rb_rational_new2(VALUE numerator, VALUE denominator);
 VALUE rb_rational_new(VALUE numerator, VALUE denominator);
 VALUE rb_rational_num(VALUE rational);
 VALUE rb_rational_den(VALUE rational);
+void rb_must_asciicompat(VALUE value);
 #define RFLOAT_VALUE(value) rb_float_value(value)
 double rb_cstr_to_dbl(const char *text, int strict);
 VALUE rb_cstr_to_inum(const char *text, int base, int strict);
@@ -517,6 +539,7 @@ VALUE rb_sprintf(const char *format, ...);
 VALUE rb_vsprintf(const char *format, va_list args);
 VALUE rb_str_catf(VALUE value, const char *format, ...);
 NAT_C_NORETURN void rb_raise(VALUE klass, const char *format, ...);
+NAT_C_NORETURN void rb_fatal(const char *format, ...);
 void rb_warn(const char *format, ...);
 void rb_warning(const char *format, ...);
 int ruby_stack_check(void);
