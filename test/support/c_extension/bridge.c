@@ -146,6 +146,13 @@ static VALUE coerce_add(VALUE self, VALUE left, VALUE right) {
     return rb_num_coerce_bin(left, right, '+');
 }
 
+static VALUE scan_args_with_rest(int argc, const VALUE *argv, VALUE self) {
+    (void)self;
+    VALUE required, optional, rest, trailing, keywords, block;
+    rb_scan_args(argc, argv, "11*1:&", &required, &optional, &rest, &trailing, &keywords, &block);
+    return rb_ary_new3(6, required, optional, rest, trailing, keywords, block);
+}
+
 static VALUE native_string_buffer(VALUE self) {
     (void)self;
     VALUE buffer = rb_str_buf_new(64);
@@ -258,6 +265,7 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "unsigned_integer", (void *)unsigned_integer, 1);
     rb_define_singleton_method(owner, "checked_ushort", (void *)checked_ushort, 1);
     rb_define_singleton_method(owner, "coerce_add", (void *)coerce_add, 2);
+    rb_define_singleton_method(owner, "scan_args_with_rest", (void *)scan_args_with_rest, -1);
     rb_define_singleton_method(owner, "native_string_buffer", (void *)native_string_buffer, 0);
     rb_define_singleton_method(owner, "append_encoded", (void *)append_encoded, 2);
     rb_define_singleton_method(owner, "locked_string", (void *)locked_string, 1);

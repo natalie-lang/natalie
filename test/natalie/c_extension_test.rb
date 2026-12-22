@@ -162,6 +162,15 @@ describe 'C extension calls' do
     CExtensionFixture.native_string_buffer.should == 'ab'
   end
 
+  it 'collects native rest arguments before trailing arguments and keywords' do
+    block = -> { :called }
+    result = CExtensionFixture.scan_args_with_rest(1, 2, 3, 4, 5, flag: true, &block)
+    result[0, 5].should == [1, 2, [3, 4], 5, { flag: true }]
+    result.last.call.should == :called
+    CExtensionFixture.scan_args_with_rest(1, 2).should == [1, nil, [], 2, nil, nil]
+    -> { CExtensionFixture.scan_args_with_rest(1) }.should raise_error(ArgumentError)
+  end
+
   it 'appends encoded native bytes even when the source is inside a growing buffer' do
     [16, 64].each do |length|
       string = 'a' + 'b' * length

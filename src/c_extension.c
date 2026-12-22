@@ -2156,12 +2156,17 @@ extern uint32_t nat_cext_hash_copy(void *, VALUE, VALUE *);
 
 static int scan_args(int keyword_mode, int argc, const VALUE *argv, const char *format, va_list args) {
     const char *cursor = format;
-    if (!rb_isdigit(*cursor))
-        rb_raise(rb_eArgError, "unsupported rb_scan_args format: %s", format);
-    int required = *cursor++ - '0';
-    int total = required + (rb_isdigit(*cursor) ? *cursor++ - '0' : 0);
+    int leading = rb_isdigit(*cursor) ? *cursor++ - '0' : 0;
+    int optional = rb_isdigit(*cursor) ? *cursor++ - '0' : 0;
+    bool scan_rest = *cursor == '*';
+    if (scan_rest)
+        ++cursor;
+    int trailing = rb_isdigit(*cursor) ? *cursor++ - '0' : 0;
     bool scan_keywords = *cursor == ':';
     if (scan_keywords)
+        ++cursor;
+    bool scan_block = *cursor == '&';
+    if (scan_block)
         ++cursor;
     if (*cursor)
         rb_raise(rb_eArgError, "unsupported rb_scan_args format: %s", format);
@@ -2174,16 +2179,37 @@ static int scan_args(int keyword_mode, int argc, const VALUE *argv, const char *
         nat_rust_gc_lock();
         keywords = nat_c_extension_outcome(status, keywords);
     }
-    rb_check_arity(argc, required, total);
-    for (int index = 0; index < total; ++index) {
+    int required = leading + trailing;
+    rb_check_arity(argc, required, scan_rest ? -1 : required + optional);
+    int index = 0;
+    for (int slot = 0; slot < leading + optional; ++slot) {
+        VALUE *destination = va_arg(args, VALUE *);
+        VALUE value = index < argc - trailing ? argv[index++] : Qnil;
+        if (destination)
+            *destination = value;
+    }
+    if (scan_rest) {
+        VALUE *destination = va_arg(args, VALUE *);
+        int count = argc - trailing - index;
+        if (destination)
+            *destination = count ? rb_ary_new_from_values(count, argv + index) : rb_ary_new();
+        index += count;
+    }
+    while (index < argc) {
         VALUE *destination = va_arg(args, VALUE *);
         if (destination)
-            *destination = index < argc ? argv[index] : Qnil;
+            *destination = argv[index];
+        ++index;
     }
     if (scan_keywords) {
         VALUE *destination = va_arg(args, VALUE *);
         if (destination)
             *destination = keywords;
+    }
+    if (scan_block) {
+        VALUE *destination = va_arg(args, VALUE *);
+        if (destination)
+            *destination = rb_block_given_p() ? rb_block_proc() : Qnil;
     }
     return argc;
 }
