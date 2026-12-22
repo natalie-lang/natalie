@@ -1085,6 +1085,7 @@ gen.rust_binding('Symbol', 'to_sym', 'nat_rust_symbol_to_sym', argc: 0, aliases:
 gen.rust_binding('Thread', 'abort_on_exception', 'nat_rust_thread_global_abort_on_exception_method', argc: 0, ruby_method_type: :class)
 gen.rust_binding('Thread', 'abort_on_exception=', 'nat_rust_thread_set_global_abort_on_exception', argc: 1, ruby_method_type: :class)
 gen.rust_binding('Thread', 'current', 'nat_rust_thread_current_method', argc: 0, ruby_method_type: :class)
+gen.rust_binding('Thread', 'each_caller_location', 'nat_rust_thread_each_caller_location', argc: 0..2, pass_block: true, ruby_method_type: :class)
 gen.rust_binding('Thread', 'kill', 'nat_rust_thread_class_kill', argc: 1, ruby_method_type: :class)
 gen.rust_binding('Thread', 'exit', 'nat_rust_thread_exit', argc: 0, ruby_method_type: :class)
 gen.rust_binding('Thread', 'list', 'nat_rust_thread_list', argc: 0, ruby_method_type: :class)
