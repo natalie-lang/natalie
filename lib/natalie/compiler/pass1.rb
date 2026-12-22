@@ -510,6 +510,15 @@ module Natalie
       end
 
       def transform_call_args(args, instructions:)
+        if @capture_forwarding && args.last&.type == :forwarding_arguments_node
+          location = args.last.location
+          positional = Prism::LocalVariableReadNode.new(nil, nil, location, 0, :'forward:args', 0)
+          keywords = Prism::LocalVariableReadNode.new(nil, nil, location, 0, :'forward:keywords', 0)
+          splat = Prism::SplatNode.new(nil, nil, location, 0, nil, positional)
+          keyword_splat = Prism::AssocSplatNode.new(nil, nil, location, 0, keywords, nil)
+          keyword_hash = Prism::KeywordHashNode.new(nil, nil, location, 0, [keyword_splat])
+          args = [*args[0...-1], splat, keyword_hash]
+        end
         forward_args = args.last&.type == :forwarding_arguments_node
         args = args[0...-1] if forward_args
         args_array = forward_args ? args.any? : args.any? { |arg| arg.type == :splat_node }
@@ -572,7 +581,7 @@ module Natalie
 
         # foo(...) block handling
         if args.last&.type == :forwarding_arguments_node && !with_block
-          instructions << PushBlockInstruction.new
+          instructions << forwarding_block
           with_block = true
         end
 
@@ -1279,15 +1288,55 @@ module Natalie
             line: node.location.start_line,
             parameters: parameters,
           ),
-          transform_defn_args(node.parameters, used: true),
-          with_locals(node.locals) do
-            with_def_parameters(node.parameters) { transform_body([node.body], used: true, location: node.location) }
+          with_captured_forwarding(node) do |parameters|
+            [
+              transform_defn_args(parameters, used: true),
+              with_locals(node.locals) do
+                with_def_parameters(node.parameters) do
+                  transform_body([node.body], used: true, location: node.location)
+                end
+              end,
+            ]
           end,
           EndInstruction.new(:define_method),
         ]
 
         instructions << PushSymbolInstruction.new(node.name) if used
         instructions
+      end
+
+      def with_captured_forwarding(node)
+        previous = @capture_forwarding
+        parameters = node.parameters
+        forwarding = parameters&.keyword_rest
+        @capture_forwarding = forwarding.is_a?(Prism::ForwardingParameterNode) && forwards_from_block?(node.body)
+        if @capture_forwarding
+          # A block can outlive the method's argument frame, so bind the
+          # forwarded arguments as lexical locals before creating the block.
+          location = forwarding.location
+          parameters =
+            parameters.copy(
+              rest: Prism::RestParameterNode.new(nil, nil, location, 0, :'forward:args', nil, location),
+              keyword_rest:
+                Prism::KeywordRestParameterNode.new(nil, nil, location, 0, :'forward:keywords', nil, location),
+              block: Prism::BlockParameterNode.new(nil, nil, location, 0, :'forward:block', nil, location),
+            )
+        end
+        yield parameters
+      ensure
+        @capture_forwarding = previous
+      end
+
+      def forwards_from_block?(node, in_block = false)
+        return false if node.nil? || node.is_a?(Prism::DefNode)
+        return in_block if node.is_a?(Prism::ForwardingArgumentsNode) || node.is_a?(Prism::ForwardingSuperNode)
+
+        in_block ||= %i[block_node lambda_node for_node].include?(node.type)
+        node.compact_child_nodes.any? { |child| forwards_from_block?(child, in_block) }
+      end
+
+      def forwarding_block
+        @capture_forwarding ? VariableGetInstruction.new(:'forward:block') : PushBlockInstruction.new
       end
 
       def transform_defined_node(node, used:)
@@ -2320,12 +2369,15 @@ module Natalie
 
         depth_was = @depth
         file_was = @file
+        capture_forwarding_was = @capture_forwarding
         @file = loaded_file
         loaded_file.instructions = :generating # Stop at cycles in the require graph.
         @depth = 0
+        @capture_forwarding = nil
         loaded_file.instructions = transform_expression(loaded_file.ast, used: true)
         @depth = depth_was
         @file = file_was
+        @capture_forwarding = capture_forwarding_was
       end
 
       def transform_local_variable_and_write_node(node, used:)
@@ -2910,9 +2962,13 @@ module Natalie
           instructions << transform_expression(node.block, used: true)
         end
 
+        args = node.arguments&.arguments || []
+        if @capture_forwarding && args.last&.type == :forwarding_arguments_node && !with_block
+          instructions << forwarding_block
+          with_block = true
+        end
         instructions << PushSelfInstruction.new
 
-        args = node.arguments&.arguments || []
         call_args = transform_call_args(args, instructions:)
         instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
         instructions << SuperInstruction.new(

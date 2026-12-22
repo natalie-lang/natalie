@@ -745,6 +745,8 @@ class ForwardingParent
   def forward(*args, **keywords, &block)
     [args, keywords, block&.call]
   end
+
+  alias deferred_super forward
 end
 
 class ForwardingChild < ForwardingParent
@@ -754,6 +756,14 @@ class ForwardingChild < ForwardingParent
 
   def delegate(receiver, ...)
     receiver&.forward(:extra, ...)
+  end
+
+  def defer(receiver, leading, ...)
+    -> { receiver.forward(leading, ...) }
+  end
+
+  def deferred_super(...)
+    -> { super(...) }
   end
 end
 
@@ -769,6 +779,19 @@ describe 'forwarding with leading arguments' do
     child = ForwardingChild.new
     child.delegate(receiver, { flag: true }) { :block }.should == [[:extra, { flag: true }], {}, :block]
     child.delegate(nil, flag: true) { raise 'unexpected block call' }.should == nil
+  end
+
+  it 'captures forwarding arguments in a block that outlives the method' do
+    receiver = ForwardingParent.new
+    child = ForwardingChild.new
+    deferred = child.defer(receiver, :first, :last, flag: true) { :block }
+    deferred.call.should == [%i[first last], { flag: true }, :block]
+    child.defer(receiver, :first, { flag: true }).call.should == [[:first, { flag: true }], {}, nil]
+  end
+
+  it 'forwards arguments to super from a block that outlives the method' do
+    deferred = ForwardingChild.new.deferred_super(:first, flag: true) { :block }
+    deferred.call.should == [[:first], { flag: true }, :block]
   end
 end
 
