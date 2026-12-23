@@ -48,6 +48,8 @@ typedef VALUE (*rb_alloc_func_t)(VALUE);
 #define RUBY_TYPED_FROZEN_SHAREABLE 0
 #define RB_OBJ_WRITE(owner, slot, value) (*(slot) = (value))
 
+typedef void (*RUBY_DATA_FUNC)(void *);
+
 typedef struct rb_data_type_struct {
     const char *wrap_struct_name;
     struct {
@@ -147,6 +149,7 @@ VALUE rb_data_typed_object_zalloc(VALUE klass, size_t size, const rb_data_type_t
 static inline bool rb_test(VALUE value) { return value != Qfalse && !NIL_P(value); }
 #define RTEST(value) rb_test(value)
 #define RB_TEST(value) RTEST(value)
+static inline VALUE rb_id2sym(ID id) { return id; }
 #define ID2SYM(id) (id)
 #define SYM2ID(value) (value)
 #define rb_sym2id(value) SYM2ID(value)
@@ -441,6 +444,7 @@ VALUE rb_ary_new3(long length, ...);
 #define rb_ary_new() rb_ary_new2(0)
 #define rb_ary_freeze(value) rb_obj_freeze(value)
 #define RARRAY_LEN(value) nat_c_array_len(value)
+static inline long rb_array_len(VALUE value) { return RARRAY_LEN(value); }
 #define RARRAY_LENINT(value) rb_long2int(RARRAY_LEN(value))
 #define RARRAY_CONST_PTR(value) rb_array_const_ptr(value)
 #define RARRAY_AREF(value, index) nat_c_array_entry(value, index)

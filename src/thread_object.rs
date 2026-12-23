@@ -2379,6 +2379,7 @@ pub(crate) extern "C" fn nat_rust_clean_up_and_exit(status: c_int) -> ! {
     if current_thread_value().to_bits() == nat_rust_thread_main_pointer() as u64 {
         if let Some(env) = crate::global_env::global_env().main_env() {
             terminate_all(env);
+            crate::c_extension::run_vm_exit_callbacks();
         }
         if crate::gc::nat_rust_heap_release_at_exit() {
             crate::native_profiler::nat_rust_profiler_free();

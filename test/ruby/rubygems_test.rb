@@ -193,9 +193,33 @@ class RubyGemsTest < Minitest::Test
         require 'natalie_build_dependency'
         abort 'dependency did not load' unless BuildDependency == :ready
         $INSTALLFILES << ['include/*.h', '$(rubylibdir)']
+        $VPATH << '$(srcdir)/nested'
+        $srcs = ['nested/build_fixture.c']
         create_makefile('native/build_fixture')
       RUBY
-      File.write(File.join(source, 'build_fixture.c'), 'void Init_build_fixture(void) {}')
+      FileUtils.mkdir_p(File.join(source, 'nested'))
+      File.write(File.join(source, 'nested/build_fixture.c'), <<~'C')
+        #include <ruby.h>
+        #include <ruby/internal/symbol.h>
+        #include <ruby/re.h>
+        #include <ruby/vm.h>
+        static void first(ruby_vm_t *vm) { if (vm) puts("first"); }
+        static void second(ruby_vm_t *vm) { if (vm) puts("second"); }
+        static VALUE eighth(VALUE self, VALUE a, VALUE b, VALUE c, VALUE d, VALUE e, VALUE f, VALUE g, VALUE h) {
+            return h;
+        }
+        void Init_build_fixture(void) {
+            rb_define_global_function("eighth", eighth, 8);
+            RUBY_DATA_FUNC cleanup = free;
+            cleanup(NULL);
+            ruby_vm_at_exit(first);
+            ruby_vm_at_exit(second);
+            VALUE array = rb_ary_new();
+            rb_ary_push(array, rb_id2sym(rb_intern("ready")));
+            if (rb_array_len(array) == 1 && rb_ary_entry(array, 0) == ID2SYM(rb_intern("ready")))
+                puts("ready");
+        }
+      C
       FileUtils.mkdir_p(File.join(source, 'include'))
       File.write(File.join(source, 'include/fixture.h'), "#define FIXTURE 1\n")
       builder = File.join(ROOT, 'exe/natalie-gem-extension.rb')
@@ -203,6 +227,16 @@ class RubyGemsTest < Minitest::Test
       stdout, stderr, status = run_cli('--disable-gems', builder, source, destination, 'build-fixture', source, env:)
       assert status.success?, stdout + stderr
       assert File.file?(File.join(destination, 'native/build_fixture.natext'))
+      stdout, stderr, status =
+        run_cli(
+          '-I',
+          destination,
+          '-e',
+          "require 'native/build_fixture'; abort unless eighth(1,2,3,4,5,6,7,8) == 8",
+          env:,
+        )
+      assert status.success?, stderr
+      assert_equal %w[ready second first], stdout.lines.map(&:strip)
       assert_equal "#define FIXTURE 1\n", File.read(File.join(destination, 'native/include/fixture.h'))
     end
   end

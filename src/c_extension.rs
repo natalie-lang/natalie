@@ -81,7 +81,7 @@ unsafe extern "C" fn nat_c_extension_define_method(
     payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
-        if !(-1..=7).contains(&arity) {
+        if !(-1..=8).contains(&arity) {
             return crate::errors::raise(env, c"ArgumentError", &[Part::Text(b"unsupported C extension method arity")]);
         }
         let owner = if singleton { crate::object::singleton_class(env, owner)? } else { owner };
@@ -253,6 +253,22 @@ extern "C" fn nat_c_extension_wrap_data(env: EnvRef, klass: Value, data: *mut c_
 #[no_mangle]
 extern "C" fn nat_c_extension_data(value: Value) -> *mut c_void {
     crate::void_p_object::traced_native_data(value)
+}
+
+type VmExitCallback = unsafe extern "C" fn(*mut c_void);
+static VM_EXIT_CALLBACKS: crate::gc::GcCell<alloc::vec::Vec<VmExitCallback>> = crate::gc::GcCell::new(alloc::vec::Vec::new());
+
+#[no_mangle]
+extern "C" fn ruby_vm_at_exit(callback: VmExitCallback) {
+    VM_EXIT_CALLBACKS.with(|callbacks| callbacks.push(callback));
+}
+
+pub(crate) fn run_vm_exit_callbacks() {
+    // Natalie has one VM. Give callbacks a stable opaque identity after Ruby shutdown.
+    static VM: u8 = 0;
+    while let Some(callback) = VM_EXIT_CALLBACKS.with(|callbacks| callbacks.pop()) {
+        unsafe { callback(core::ptr::addr_of!(VM).cast_mut().cast()) };
+    }
 }
 
 static ROOTS: crate::gc::GcCell<alloc::vec::Vec<*const Value>> = crate::gc::GcCell::new(alloc::vec::Vec::new());

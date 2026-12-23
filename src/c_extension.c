@@ -221,6 +221,9 @@ static NatCValue dispatch(NatCValue raw) {
     case 7:
         return ((NatCValue (*)(NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue))call->function)(
             call->self, call->argv[0], call->argv[1], call->argv[2], call->argv[3], call->argv[4], call->argv[5], call->argv[6]);
+    case 8:
+        return ((NatCValue (*)(NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue, NatCValue))call->function)(
+            call->self, call->argv[0], call->argv[1], call->argv[2], call->argv[3], call->argv[4], call->argv[5], call->argv[6], call->argv[7]);
     default:
         abort();
     }

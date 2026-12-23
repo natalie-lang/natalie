@@ -255,6 +255,7 @@ module MakeMakefile
       LOCAL_LIBS = #{$LOCAL_LIBS}
       LIBS = #{$LDFLAGS} #{$libs}
       LIBPATH = #{library_paths.shelljoin}
+      srcdir = #{source_dir}
       VPATH = #{[source_dir, *$VPATH].join(File::PATH_SEPARATOR)}
       TARGET = #{name}
       TARGET_NAME = #{name.tr('-', '_')}
@@ -383,7 +384,7 @@ $CFLAGS = "-fPIC #{ENV['CFLAGS']}"
 $CXXFLAGS = "-fPIC #{ENV['CXXFLAGS']}"
 $CPPFLAGS = ENV.fetch('CPPFLAGS', '')
 $LDFLAGS = ENV.fetch('LDFLAGS', '')
-$INCFLAGS = "-I. -I#{MakeMakefile::HEADERS.shellescape}"
+$INCFLAGS = "-I. -I#{MakeMakefile::HEADERS.shellescape} -I#{MakeMakefile::ROOT.shellescape}/build/onigmo/include"
 $LOCAL_LIBS = ''
 $libs = ''
 $LIBPATH = []
