@@ -93,28 +93,20 @@ describe :dir_glob, shared: true do
   end
 
   it "matches directories with special characters when escaped" do
-    NATFIXME 'matches directories with special characters when escaped', exception: RegexpError, condition: MSpec.current.state.description == 'Dir.glob matches directories with special characters when escaped', message: 'unmatched close parenthesis: /\\Aspecial/\\()/special\\z/' do
-      Dir.send(@method, 'special/\{}/special').should == ["special/{}/special"]
-    end
+    Dir.send(@method, 'special/\{}/special').should == ["special/{}/special"]
   end
 
   platform_is_not :windows do
     it "matches regexp special *" do
-      NATFIXME 'matches regexp special *', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches regexp special *' do
-        Dir.send(@method, 'special/\*').should == ['special/*']
-      end
+      Dir.send(@method, 'special/\*').should == ['special/*']
     end
 
     it "matches regexp special ?" do
-      NATFIXME 'matches regexp special ?', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches regexp special ?' do
-        Dir.send(@method, 'special/\?').should == ['special/?']
-      end
+      Dir.send(@method, 'special/\?').should == ['special/?']
     end
 
     it "matches regexp special |" do
-      NATFIXME 'matches regexp special |', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches directory with special characters in their name in complex patterns' do
-        Dir.send(@method, 'special/|').should == ['special/|']
-      end
+      Dir.send(@method, 'special/|').should == ['special/|']
     end
 
     it "matches files with backslashes in their name" do
@@ -122,9 +114,7 @@ describe :dir_glob, shared: true do
     end
 
     it "matches directory with special characters in their name in complex patterns" do
-      NATFIXME 'matches directory with special characters in their name in complex patterns', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches directory with special characters in their name in complex patterns' do
-        Dir.glob("special/test +()\\[\\]\\{\\}/hello_world{.{en},}{.{html},}{+{phone},}{.{erb},}").should == ['special/test +()[]{}/hello_world.erb']
-      end
+      Dir.glob("special/test +()\\[\\]\\{\\}/hello_world{.{en},}{.{html},}{+{phone},}{.{erb},}").should == ['special/test +()[]{}/hello_world.erb']
     end
   end
 
@@ -161,9 +151,7 @@ describe :dir_glob, shared: true do
   end
 
   it "matches paths with glob patterns" do
-    NATFIXME 'matches paths with glob patterns', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches paths with glob patterns' do
-      Dir.send(@method, 'special/test\{1\}/*').should == ['special/test{1}/file[1]']
-    end
+    Dir.send(@method, 'special/test\{1\}/*').should == ['special/test{1}/file[1]']
   end
 
   it "matches dotfiles except .. with '.*'" do
@@ -289,23 +277,17 @@ describe :dir_glob, shared: true do
   end
 
   it "matches dot or non-dotfiles with '{,.}*'" do
-    NATFIXME 'matches dot or non-dotfiles with \'{,.}*\'', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches dot or non-dotfiles with \'{,.}*\'' do
-      Dir.send(@method, '{,.}*').sort.should == DirSpecs.expected_glob_paths
-    end
+    Dir.send(@method, '{,.}*').sort.should == DirSpecs.expected_glob_paths
   end
 
   it "respects the order of {} expressions, expanding left most first" do
-    NATFIXME 'respects the order of {} expressions, expanding left most first', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob respects the order of {} expressions, expanding left most first' do
-      files = Dir.send(@method, "brace/a{.js,.html}{.erb,.rjs}")
-      files.should == %w!brace/a.js.rjs brace/a.html.erb!
-    end
+    files = Dir.send(@method, "brace/a{.js,.html}{.erb,.rjs}")
+    files.should == %w!brace/a.js.rjs brace/a.html.erb!
   end
 
   it "respects the optional nested {} expressions" do
-    NATFIXME 'respects the optional nested {} expressions', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob respects the optional nested {} expressions' do
-      files = Dir.send(@method, "brace/a{.{js,html},}{.{erb,rjs},}")
-      files.should == %w!brace/a.js.rjs brace/a.js brace/a.html.erb brace/a.erb brace/a!
-    end
+    files = Dir.send(@method, "brace/a{.{js,html},}{.{erb,rjs},}")
+    files.should == %w!brace/a.js.rjs brace/a.js brace/a.html.erb brace/a.erb brace/a!
   end
 
   it "matches special characters by escaping with a backslash with '\\<character>'" do
@@ -468,20 +450,44 @@ describe :dir_glob_recursive, shared: true do
   end
 
   it "matches multiple recursives" do
-    NATFIXME 'matches multiple recursives', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches multiple recursives' do
-      expected = %w[
-        a/1/b/2/b/3/file.txt
-        a/1/b/2/b/file.txt
-        a/1/b/2/file.txt
-        a/1/b/file.txt
-      ]
+    expected = %w[
+      a/1/b/2/b/3/file.txt
+      a/1/b/2/b/file.txt
+      a/1/b/2/file.txt
+      a/1/b/file.txt
+    ]
 
-      Dir.send(@method, 'a/**/b/**/file.txt').uniq.sort.should == expected
-    end
+    Dir.send(@method, 'a/**/b/**/file.txt').uniq.sort.should == expected
   end
 
   it "matches multiple recursives when a recursive is at start of pattern" do
-    NATFIXME 'matches multiple recursives when a recursive is at start of pattern', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob matches multiple recursives when a recursive is at start of pattern' do
+    expected = %w[
+      a/1/b/2/b/3/file.txt
+      a/1/b/2/b/file.txt
+      a/1/b/2/file.txt
+      a/1/b/file.txt
+      a/1/file.txt
+      a/file.txt
+    ]
+
+    Dir.send(@method, '**/a/**/file.txt').uniq.sort.should == expected
+
+    expected.pop
+    Dir.send(@method, '**/1/**/file.txt').uniq.sort.should == expected
+
+    expected.pop
+    Dir.send(@method, '**/b/**/file.txt').uniq.sort.should == expected
+  end
+
+  platform_is_not :windows do
+    it "ignores symlinks" do
+      file = File.join @mock_dir, 'b/3/file.txt'
+      link = File.join @mock_dir, 'a/2'
+
+      mkdir_p File.dirname(file)
+      touch file
+      File.symlink(File.dirname(file), link)
+
       expected = %w[
         a/1/b/2/b/3/file.txt
         a/1/b/2/b/file.txt
@@ -491,37 +497,7 @@ describe :dir_glob_recursive, shared: true do
         a/file.txt
       ]
 
-      Dir.send(@method, '**/a/**/file.txt').uniq.sort.should == expected
-
-      expected.pop
-      Dir.send(@method, '**/1/**/file.txt').uniq.sort.should == expected
-
-      expected.pop
-      Dir.send(@method, '**/b/**/file.txt').uniq.sort.should == expected
-    end
-  end
-
-  platform_is_not :windows do
-    it "ignores symlinks" do
-      NATFIXME 'ignores symlinks', exception: SpecFailedException, condition: MSpec.current.state.description == 'Dir.glob ignores symlinks' do
-        file = File.join @mock_dir, 'b/3/file.txt'
-        link = File.join @mock_dir, 'a/2'
-
-        mkdir_p File.dirname(file)
-        touch file
-        File.symlink(File.dirname(file), link)
-
-        expected = %w[
-          a/1/b/2/b/3/file.txt
-          a/1/b/2/b/file.txt
-          a/1/b/2/file.txt
-          a/1/b/file.txt
-          a/1/file.txt
-          a/file.txt
-        ]
-
-        Dir.send(@method, 'a/**/file.txt').uniq.sort.should == expected
-      end
+      Dir.send(@method, 'a/**/file.txt').uniq.sort.should == expected
     end
   end
 end

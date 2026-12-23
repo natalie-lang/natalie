@@ -1,6 +1,11 @@
 require_relative '../spec_helper'
 
 describe 'Dir' do
+  it 'expands nested braces around recursive globs' do
+    base = File.expand_path('../support/dir_test', __dir__)
+    Dir.glob('{**{,/*/**}/*.txt}', base: base).should == %w[bar.txt foo.txt]
+  end
+
   describe '.chdir' do
     it 'Changes the directory back when using throw/catch' do
       cwd_before = Dir.pwd
@@ -54,10 +59,23 @@ describe 'Dir' do
 
     it 'does not read subdirectories for a single-component pattern' do
       base = File.expand_path('../support', __dir__)
-      if RUBY_ENGINE == 'natalie'
-        Dir.should_receive(:children).with(File.join(base, '.')).once.and_return(%w[dir_test file.txt])
-      end
+      Dir.should_receive(:children).with(base).once.and_return(%w[dir_test file.txt]) if RUBY_ENGINE == 'natalie'
       Dir.glob('file.*', base:).should == ['file.txt']
+    end
+
+    it 'only reads the directory named by a literal prefix' do
+      base = File.expand_path('../support', __dir__)
+      if RUBY_ENGINE == 'natalie'
+        Dir.should_receive(:children).with(File.join(base, 'dir_test')).once.and_return(%w[bar.txt foo.txt])
+      end
+      Dir.glob('dir_test/**/*.txt', base:).should == %w[dir_test/bar.txt dir_test/foo.txt]
+    end
+
+    it 'handles empty, reversed and malformed character classes without raising regexp errors' do
+      base = File.expand_path('../support/dir_test', __dir__)
+      Dir.glob('[!]*.txt', base:).should == %w[bar.txt foo.txt]
+      Dir.glob('[f-b]*.txt', base:).should == %w[bar.txt foo.txt]
+      Dir.glob('[foo.txt', base:).should == []
     end
 
     it 'keeps nested and recursive matches when limiting traversal' do
