@@ -1272,7 +1272,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/kernel/nil_spec.rb
 - [x] core/kernel/not_match_spec.rb
 - [x] core/kernel/object_id_spec.rb
-- [-] core/kernel/open_spec.rb
+- [x] core/kernel/open_spec.rb
 - [x] core/kernel/p_spec.rb
 - [ ] core/kernel/pp_spec.rb
 - [x] core/kernel/print_spec.rb
