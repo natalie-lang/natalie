@@ -1445,10 +1445,13 @@ unsafe extern "C" fn nat_llvm_send_checked_cached(
     if keywords == 0 && block.is_nil() && setter == 0 && !crate::native_profiler::nat_rust_profiler_enabled() {
         if let [other] = values {
             if let (Some(left), Some(right)) = (receiver.as_fixnum(), other.as_fixnum()) {
-                let op = unsafe { core::ffi::CStr::from_ptr(name) };
-                if let Some(value) = crate::integer_methods::try_fixnum_operator(op, left, right) {
-                    *payload = value.to_bits();
-                    return Status::Ok;
+                // Only the direct operator shortcut skips lexical method lookup.
+                if crate::env::refinements(env).is_none() {
+                    let op = unsafe { core::ffi::CStr::from_ptr(name) };
+                    if let Some(value) = crate::integer_methods::try_fixnum_operator(op, left, right) {
+                        *payload = value.to_bits();
+                        return Status::Ok;
+                    }
                 }
             }
         }

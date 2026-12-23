@@ -199,6 +199,8 @@ class CompilerTest < Minitest::Test
     ir, stderr, status = run_cli('--emit-llvm', '-e', code)
     assert status.success?, stderr
     assert_includes ir, 'load atomic i32, ptr @nat_llvm_integer_operators'
+    assert_includes ir, 'getelementptr i8, ptr %env, i64 56'
+    refute_includes ir, 'call i1 @nat_llvm_unrefined'
     assert_includes ir, 'call { i64, i1 } @llvm.smul.with.overflow.i64'
     assert_includes ir, 'call i32 @nat_llvm_send_checked'
   end

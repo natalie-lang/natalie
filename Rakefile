@@ -752,6 +752,7 @@ file 'build/runtime.rs.o' => %w[
        src/method.rs
        src/method_object.rs
        src/module_object.rs
+       src/module_object/refinement.rs
        src/object.rs
        src/proc_object.rs
        src/process_module.rs

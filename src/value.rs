@@ -183,9 +183,9 @@ pub(crate) struct MethodProbe {
     pub(crate) visibility: c_int,
 }
 
-pub(crate) fn probe_method(_env: crate::env::EnvRef, scope: *mut c_void, name: *mut c_void) -> RubyResult<MethodProbe> {
+pub(crate) fn probe_method(env: crate::env::EnvRef, scope: *mut c_void, name: *mut c_void) -> RubyResult<MethodProbe> {
     let found = crate::symbol_object::SymbolRef::from_value(Value::from_bits(name as u64))
-        .and_then(|name| crate::thread_object::find_dispatch_method(scope, name));
+        .and_then(|name| crate::module_object::refinement::lookup(env, scope, name));
     Ok(MethodProbe { method: found.and_then(|entry| entry.method), visibility: found.map_or(0, |entry| entry.visibility as c_int) })
 }
 
@@ -443,10 +443,16 @@ pub(crate) fn forward_send(
     read_value_outcome(status, detail)
 }
 
-fn resolve_send_method(receiver: Value, name: crate::symbol_object::SymbolRef, minimum: c_int, caller: Option<Value>) -> SendResolution {
+fn resolve_send_method(
+    env: crate::env::EnvRef,
+    receiver: Value,
+    name: crate::symbol_object::SymbolRef,
+    minimum: c_int,
+    caller: Option<Value>,
+) -> SendResolution {
     const PROTECTED: c_int = 1;
     let scope = dispatch_class(receiver);
-    let Some(entry) = crate::thread_object::find_dispatch_method(scope, name) else {
+    let Some(entry) = crate::module_object::refinement::lookup(env, scope, name) else {
         return SendResolution::Missing(MethodAccess::Undefined);
     };
     let Some(method) = entry.method else { return SendResolution::Missing(MethodAccess::Undefined) };
@@ -500,7 +506,7 @@ fn send(
     caller: Option<Value>,
     payload: &mut u64,
 ) -> Status {
-    match resolve_send_method(receiver, name, minimum, caller) {
+    match resolve_send_method(env, receiver, name, minimum, caller) {
         SendResolution::Found(method) => {
             args.drop_empty_keywords();
             crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
@@ -623,7 +629,7 @@ crate::rust_method::rust_method!(nat_rust_dig_method, |env, receiver, args, _, _
 
 crate::rust_method::rust_method!(nat_rust_kernel_respond_to_p, |env, receiver, args, _, _| {
     let include_all = args.len() > 1 && args.get(1).is_truthy();
-    crate::kernel_module::nat_rust_respond_to(env, receiver, args.get(0), include_all)
+    crate::kernel_module::nat_rust_respond_to(crate::env::caller_or_self(env), receiver, args.get(0), include_all)
 });
 crate::rust_method::rust_method!(nat_rust_kernel_respond_to_missing_p, |_, _, _, _, _| Ok(Value::from_bool(false)));
 crate::rust_method::rust_method!(nat_rust_basic_object_method_missing, |env, receiver, args, _, _| {

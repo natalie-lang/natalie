@@ -20,8 +20,8 @@ unsafe impl crate::object::ObjectType for IClassObject {
     const TYPE: core::ffi::c_int = crate::object::CLASS;
 }
 
-const _: () = assert!(core::mem::offset_of!(IClassObject, data) == 184);
-const _: () = assert!(core::mem::size_of::<IClassObject>() == 200);
+const _: () = assert!(core::mem::offset_of!(IClassObject, data) == 200);
+const _: () = assert!(core::mem::size_of::<IClassObject>() == 216);
 
 /// The factory initializes the references before linking the new proxy.
 ///

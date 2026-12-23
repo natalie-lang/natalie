@@ -227,6 +227,7 @@ pub(crate) unsafe fn nat_rust_trace_method_table(table: &MethodTable, visitor: *
 // The native Method cell supplies inline storage for these GC references.
 pub(crate) struct MethodReferences {
     owner: *mut c_void,
+    refinements: Option<Gc<ArrayObject>>,
     scope: Option<crate::lexical_scope::ScopeRef>,
     env: Option<crate::env::EnvRef>,
     original: Option<MethodRef>,
@@ -235,7 +236,7 @@ pub(crate) struct MethodReferences {
     alias: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 56);
+const _: () = assert!(core::mem::size_of::<MethodReferences>() <= 64);
 const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 
 /// # Safety
@@ -244,6 +245,9 @@ const _: () = assert!(core::mem::align_of::<MethodReferences>() <= 8);
 unsafe fn trace_method_references(references: &MethodReferences, visitor: *mut c_void) {
     let visit = |child| unsafe { nat_rust_visit_cell(visitor, child) };
     visit(references.owner);
+    if let Some(active) = references.refinements {
+        visit(active.as_ptr().cast());
+    }
     visit(crate::gc::cell_ptr(references.env));
     if let Some(value) = references.bound_self {
         unsafe { nat_rust_visit_value(visitor, value) };
@@ -345,6 +349,14 @@ pub(crate) fn nat_rust_root_method(mut method: MethodRef) -> MethodRef {
 }
 
 pub(crate) fn resolve_super(lookup: &mut SuperLookup, current: MethodRef) -> RubyResult<Option<MethodRef>> {
+    // A refinement lives outside the receiver's ancestor chain. Ruby 4.0
+    // resumes at its target, skipping other activations at the call site.
+    let owner = crate::module_object::ModuleRef::expect_ptr(method_owner(current));
+    if let Some(target) = owner.refined_target() {
+        let name = nat_rust_method_symbol(nat_rust_root_method(current))?;
+        lookup.name = name.to_bits() as *mut c_void;
+        return Ok(crate::module_object::nat_rust_module_lookup_method(target.value(), name).map(|(method, _)| method));
+    }
     let global = crate::global_env::global_env();
     let key = (lookup.class as u64).rotate_left(32) ^ current.as_void() as u64;
     let index = crate::value::identity_hash(key) & (SUPER_SLOTS - 1);
@@ -504,7 +516,15 @@ fn allocate_method(owner: crate::module_object::ModuleRef, name: crate::symbol_o
         cell.write(<MethodCell as crate::gc::CellType>::KIND);
         core::ptr::addr_of_mut!((*cell.cast::<MethodCell>()).data).write(MethodData {
             name,
-            references: MethodReferences { owner: owner.as_void(), scope: None, env: None, original: None, bound_self: None, alias: false },
+            references: MethodReferences {
+                owner: owner.as_void(),
+                refinements: None,
+                scope: None,
+                env: None,
+                original: None,
+                bound_self: None,
+                alias: false,
+            },
             function: core::ptr::null(),
             checked_function: None,
             arity: 0,
@@ -674,6 +694,7 @@ pub(crate) fn method_from_block(
     data.parameters = parts.parameters;
     data.function = parts.function;
     data.checked_function = parts.checked_function;
+    data.references.refinements = crate::env::refinements(parts.env);
     data.references.scope = crate::env::env_lexical_scope(parts.env);
     data.references.bound_self = parts.from_method.then_some(parts.receiver);
     let closure = crate::env::nat_rust_copy_env(parts.env);
@@ -686,6 +707,19 @@ pub(crate) fn method_from_block(
         data.has_line = true;
     }
     method
+}
+
+pub(crate) fn import_method(
+    owner: crate::module_object::ModuleRef,
+    name: crate::symbol_object::SymbolRef,
+    source: MethodRef,
+    env: crate::env::EnvRef,
+) -> Option<MethodRef> {
+    // Compiled Ruby methods carry the closure created by llvm_block.
+    unsafe { (*method_data(source)).references.env }?;
+    let copy = method_from_other(name, owner, source);
+    unsafe { (*method_data(copy)).references.refinements = crate::env::refinements(env) };
+    Some(copy)
 }
 
 /// A copy of `other` named `name` and owned by `owner`, sharing its closure.
@@ -708,6 +742,7 @@ pub(crate) fn method_from_other(
     data.has_line = source.has_line;
     data.parameters = source.parameters;
     let references = &mut data.references;
+    references.refinements = source.references.refinements;
     references.scope = source.references.scope;
     references.env = source.references.env;
     references.bound_self = source.references.bound_self;
@@ -823,6 +858,7 @@ pub(crate) fn nat_rust_invoke_bound_method(
     let args = active.as_ptr().cast_mut();
     let (file, line) = crate::env::env_file_line(env);
     let mut frame = crate::env::StackEnv::method_frame(references.env, Some(env), method, references.scope, block, file, line);
+    crate::env::set_refinements(frame.as_env(), references.refinements);
     let receiver = references.bound_self.unwrap_or(receiver);
     let calling_block = block.filter(|&block| crate::block::block_calling_env(block).is_none());
     if let Some(block) = calling_block {

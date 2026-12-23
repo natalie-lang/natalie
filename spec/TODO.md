@@ -248,7 +248,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [x] core/binding/clone_spec.rb
 - [x] core/binding/dup_spec.rb
-- [-] core/binding/eval_spec.rb
+- [x] core/binding/eval_spec.rb
 - [x] core/binding/implicit_parameter_defined_spec.rb
 - [x] core/binding/implicit_parameter_get_spec.rb
 - [x] core/binding/implicit_parameters_spec.rb
@@ -1280,7 +1280,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/kernel/private_methods_spec.rb
 - [ ] core/kernel/proc_spec.rb
 - [x] core/kernel/protected_methods_spec.rb
-- [ ] core/kernel/public_method_spec.rb
+- [x] core/kernel/public_method_spec.rb
 - [x] core/kernel/public_methods_spec.rb
 - [x] core/kernel/public_send_spec.rb
 - [x] core/kernel/putc_spec.rb
@@ -1333,7 +1333,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/main/public_spec.rb
 - [ ] core/main/ruby2_keywords_spec.rb
 - [x] core/main/to_s_spec.rb
-- [ ] core/main/using_spec.rb
+- [x] core/main/using_spec.rb
 
 ### core/marshal
 
@@ -1514,19 +1514,19 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/module/public_instance_methods_spec.rb
 - [ ] core/module/public_method_defined_spec.rb
 - [ ] core/module/public_spec.rb
-- [ ] core/module/refine_spec.rb
-- [ ] core/module/refinements_spec.rb
+- [x] core/module/refine_spec.rb
+- [x] core/module/refinements_spec.rb
 - [-] core/module/remove_class_variable_spec.rb
 - [-] core/module/remove_const_spec.rb
 - [ ] core/module/remove_method_spec.rb
 - [x] core/module/ruby2_keywords_spec.rb
 - [ ] core/module/set_temporary_name_spec.rb
 - [x] core/module/singleton_class_spec.rb
-- [ ] core/module/to_s_spec.rb
+- [-] core/module/to_s_spec.rb
 - [ ] core/module/undef_method_spec.rb
 - [ ] core/module/undefined_instance_methods_spec.rb
-- [ ] core/module/used_refinements_spec.rb
-- [ ] core/module/using_spec.rb
+- [x] core/module/used_refinements_spec.rb
+- [x] core/module/using_spec.rb
 
 ### core/mutex
 
@@ -1891,14 +1891,14 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### core/refinement
 
-- [ ] core/refinement/append_features_spec.rb
-- [ ] core/refinement/extend_object_spec.rb
-- [ ] core/refinement/import_methods_spec.rb
-- [ ] core/refinement/include_spec.rb
-- [ ] core/refinement/prepend_features_spec.rb
-- [ ] core/refinement/prepend_spec.rb
-- [ ] core/refinement/refined_class_spec.rb
-- [ ] core/refinement/target_spec.rb
+- [x] core/refinement/append_features_spec.rb
+- [x] core/refinement/extend_object_spec.rb
+- [x] core/refinement/import_methods_spec.rb
+- [x] core/refinement/include_spec.rb
+- [x] core/refinement/prepend_features_spec.rb
+- [x] core/refinement/prepend_spec.rb
+- [x] core/refinement/refined_class_spec.rb
+- [x] core/refinement/target_spec.rb
 
 ### core/regexp
 

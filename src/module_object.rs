@@ -1,3 +1,4 @@
+pub(crate) mod refinement;
 use crate::object::Gc;
 use crate::{
     array_storage::ArrayStorage,
@@ -126,8 +127,17 @@ pub(crate) fn module_name(module: *mut c_void, inspect: bool) -> RubyResult<Opti
         return Ok(None);
     }
     let result = crate::string_object::string_from_slice(&[], crate::string_object::utf8_encoding())?;
-    let object = crate::global_env::global_env().class(crate::object::BuiltinClass::Object);
-    append_module_path(result, module, object)?;
+    let root = crate::global_env::global_env().class(crate::object::BuiltinClass::Object);
+    if let (true, Some(refined), Some(provider)) = (inspect, object.refined_target(), object.refinement_owner()) {
+        let string = result.to_bits() as *mut c_void;
+        crate::string_object::append_slice(string, b"#<refinement:")?;
+        append_module_path(result, refined.as_void(), root)?;
+        crate::string_object::append_slice(string, b"@")?;
+        append_module_path(result, provider.as_void(), root)?;
+        crate::string_object::append_slice(string, b">")?;
+    } else {
+        append_module_path(result, module, root)?;
+    }
     Ok(Some(result))
 }
 
@@ -364,6 +374,10 @@ pub(crate) fn nat_rust_apply_mixins(
         while index < count {
             let module = args.get(index);
             nat_rust_validate_mixin_argument(env, module)?;
+            if ModuleRef::expect(module).refined_target().is_some() {
+                let message: &[u8] = if prepend { b"Cannot prepend refinement" } else { b"Cannot include refinement" };
+                return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(message)]);
+            }
             index = index.wrapping_add(1);
         }
         while index != 0 {
@@ -1136,6 +1150,10 @@ crate::rust_method::rust_method!(nat_rust_module_undef_method, |env, m, args, _,
 });
 
 fn mixin_method(env: crate::env::EnvRef, module: Value, args: &crate::rust_method::MethodArgs, prepend: bool) -> RubyResult<Value> {
+    if ModuleRef::expect(module).refined_target().is_some() {
+        let message: &[u8] = if prepend { b"Refinement#prepend has been removed" } else { b"Refinement#include has been removed" };
+        return crate::errors::raise(env, c"TypeError", &[crate::errors::Part::Text(message)]);
+    }
     nat_rust_apply_mixins(env, module, *args, args.len(), prepend)
 }
 
@@ -1211,6 +1229,9 @@ fn collect_ancestor_modules(module: Value, included_only: bool) -> RubyResult<Va
     };
     let (handle, result) = Gc::<ArrayObject>::create(owners.len())?;
     for owner in owners {
+        if receiver.refined_target() == Some(owner) {
+            break;
+        }
         if included_only && (owner == receiver || !nat_rust_is_module_owner(owner.as_void())) {
             continue;
         }
@@ -1487,8 +1508,14 @@ fn module_kind(module: Value) -> &'static core::ffi::CStr {
     }
 }
 
+fn caller_method(env: crate::env::EnvRef, module: Value, name: Value) -> Option<(crate::method::MethodRef, u32)> {
+    let caller = crate::env::caller_or_self(env);
+    let entry = refinement::lookup(caller, ModuleRef::expect(module).as_void(), crate::symbol_object::SymbolRef::expect(name))?;
+    Some((entry.method?, entry.visibility))
+}
+
 fn defined_method(env: crate::env::EnvRef, module: Value, name: Value) -> RubyResult<(crate::method::MethodRef, u32)> {
-    if let Some(found) = nat_rust_module_lookup_method(module, name) {
+    if let Some(found) = caller_method(env, module, name) {
         return Ok(found);
     }
     let owner = nat_rust_module_inspect_string(module)?;
@@ -1567,13 +1594,29 @@ crate::rust_method::rust_method!(nat_rust_module_public_instance_method, |env, m
     )?;
     raise_name_error(env, message, name)
 });
-crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, _| {
-    let name = symbol_argument(env, args.get(0))?;
+crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, _| kernel_method(env, object, args.get(0), false));
+crate::rust_method::rust_method!(nat_rust_kernel_public_method, |env, object, args, _, _| kernel_method(env, object, args.get(0), true));
+
+fn kernel_method(env: crate::env::EnvRef, object: Value, argument: Value, public_only: bool) -> RubyResult<Value> {
+    let name = symbol_argument(env, argument)?;
     let module = crate::object::singleton_or_class(object);
-    if let Some((method, _)) = nat_rust_module_lookup_method(module, name) {
+    if let Some((method, visibility)) = caller_method(env, module, name) {
+        if public_only && visibility != PUBLIC_VISIBILITY {
+            let restriction: &[u8] = if visibility == PRIVATE_VISIBILITY { b"private" } else { b"protected" };
+            return crate::errors::raise_name_error(
+                env,
+                name,
+                &[
+                    crate::errors::Part::Text(restriction),
+                    crate::errors::Part::Text(b" method '"),
+                    crate::errors::Part::Display(name),
+                    crate::errors::Part::Text(b"'"),
+                ],
+            );
+        }
         return crate::method_object::new_method_object(object, method, None);
     }
-    if crate::send_with_arguments(env, object, c"respond_to_missing?", &[name, Value::from_bool(true)])?.is_truthy() {
+    if crate::send_with_arguments(env, object, c"respond_to_missing?", &[name, Value::from_bool(!public_only)])?.is_truthy() {
         let missing = crate::value::intern_method_name(c"method_missing")?;
         if let (Some((method, _)), Some(name)) =
             (nat_rust_module_lookup_method(module, missing), crate::symbol_object::SymbolRef::from_value(name))
@@ -1596,7 +1639,7 @@ crate::rust_method::rust_method!(nat_rust_kernel_method, |env, object, args, _, 
     let error = crate::top_level_constant(env, c"NoMethodError")?;
     let exception = crate::send_with_arguments(env, error, c"new", &[message])?;
     crate::env::raise_exception(env, exception)
-});
+}
 
 fn optional_symbol(env: crate::env::EnvRef, value: Value) -> RubyResult<Option<Value>> {
     use crate::object::{type_of, INTEGER, STRING, SYMBOL};
@@ -1916,6 +1959,8 @@ struct ModuleData {
     methods: Option<Box<MethodTable>>,
     class_vars: Option<Box<ClassVariables>>,
     definition_defaults: ModuleEvalDefaults,
+    refinements: Option<Gc<ArrayObject>>,
+    refinement_owner: Option<ModuleRef>,
 }
 
 #[repr(C)]
@@ -1928,9 +1973,9 @@ unsafe impl crate::object::ObjectType for ModuleObject {
     const TYPE: c_int = crate::object::MODULE;
 }
 
-const _: () = assert!(core::mem::size_of::<ModuleData>() == 112 && core::mem::offset_of!(ModuleData, methods) == 88);
+const _: () = assert!(core::mem::size_of::<ModuleData>() == 128 && core::mem::offset_of!(ModuleData, methods) == 88);
 const _: () = assert!(core::mem::offset_of!(ModuleObject, module) == 48);
-const _: () = assert!(core::mem::size_of::<ModuleObject>() == 160);
+const _: () = assert!(core::mem::size_of::<ModuleObject>() == 176);
 
 /// A module, class, or IClass. Classes and IClasses start with a
 /// ModuleObject, so the module fields sit at the same place in all three.
@@ -2273,6 +2318,12 @@ pub(crate) fn check_module_mutable(env: crate::env::EnvRef, receiver: Value) -> 
 pub(crate) unsafe fn trace_module_cell(module: *mut c_void, visitor: *mut c_void) {
     let data = unsafe { &*ModuleRef::expect_ptr(module).data() };
     unsafe { nat_rust_visit_cell(visitor, data.identity.owner) };
+    if let Some(target) = data.refinement_owner {
+        unsafe { nat_rust_visit_cell(visitor, target.as_void()) };
+    }
+    if let Some(list) = data.refinements {
+        unsafe { nat_rust_visit_cell(visitor, list.as_ptr().cast()) };
+    }
     unsafe { trace_ancestry(&data.ancestry, visitor) };
     if let Some(table) = &data.constants {
         unsafe { crate::constant::nat_rust_trace_constant_table(table, visitor) };
@@ -2619,6 +2670,8 @@ pub(crate) fn allocate_module_cell(klass: *mut c_void, object_type: c_int, size:
     let data = ModuleRef::expect_ptr(module).data();
     unsafe {
         data.write(ModuleData {
+            refinements: None,
+            refinement_owner: None,
             constants: None,
             identity: ModuleIdentity { owner: ptr::null_mut(), name: None, cyclic_name: false },
             ancestry: ModuleAncestry { next: ptr::null_mut(), origin: ptr::null_mut(), includers: ArrayStorage::empty() },

@@ -298,11 +298,26 @@ pub(crate) fn nat_rust_run_block_checked(
     payload: &mut u64,
 ) -> Status {
     let Some(block) = block else { crate::abort() };
+    let receiver = if has_receiver { receiver } else { block_receiver(block) };
+    run_block(block, env, args, passed_block, receiver, None, payload)
+}
+
+pub(crate) fn run_block(
+    block: BlockRef,
+    env: crate::env::EnvRef,
+    args: &crate::args::NativeArgs,
+    passed_block: Option<BlockRef>,
+    receiver: Value,
+    refinements: Option<crate::object::Gc<crate::ArrayObject>>,
+    payload: &mut u64,
+) -> Status {
     let captured = block_env(block);
     let scope = crate::env::env_lexical_scope(captured);
     let mut frame = crate::env::StackEnv::block_frame(Some(captured), Some(env), Some(block), scope);
     args.drop_empty_keywords();
     let Some(function) = (unsafe { (*block_data(block)).checked_function }) else { crate::method::missing_checked_entry() };
-    let receiver = if has_receiver { receiver } else { block_receiver(block) };
+    if refinements.is_some() {
+        crate::env::set_refinements(frame.as_env(), refinements);
+    }
     unsafe { function(frame.as_env(), receiver, args.as_ptr().cast_mut(), passed_block, payload) }
 }
