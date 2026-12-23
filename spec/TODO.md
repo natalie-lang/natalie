@@ -363,7 +363,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/dir/dir_spec.rb
 - [-] core/dir/each_child_spec.rb
 - [-] core/dir/each_spec.rb
-- [ ] core/dir/element_reference_spec.rb
+- [-] core/dir/element_reference_spec.rb
 - [-] core/dir/empty_spec.rb
 - [-] core/dir/entries_spec.rb
 - [x] core/dir/exist_spec.rb

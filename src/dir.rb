@@ -63,102 +63,240 @@ class Dir
       children(path).empty?
     end
 
-    def glob(patterns, flags = 0, base: nil, sort: true)
-      raise ArgumentError, "expected true or false as sort: #{sort.inspect}" if sort != true && sort != false
-
-      return to_enum(:glob, patterns, flags, base:, sort:).to_a unless block_given?
-
-      patterns =
-        Array(patterns).map do |pattern|
-          if pattern.is_a?(String)
-            pattern
-          elsif pattern.respond_to?(:to_path)
-            pattern.to_path
-          end
-        end
-
-      flags |= File::FNM_PATHNAME | File::FNM_EXTGLOB
-      raise ArgumentError, 'nul-separated glob pattern' if patterns.any? { |pat| pat.include?("\0") }
-
-      patterns.each do |pattern|
-        if sort
-          matches = []
-          glob_pattern(pattern, flags, base) { |path| matches << path }
-          matches.sort.each { |path| yield path }
-        else
-          glob_pattern(pattern, flags, base) { |path| yield path }
-        end
-      end
-      nil
+    def [](*patterns, base: nil, sort: true)
+      glob(patterns, base: base, sort: sort)
     end
 
-    alias [] glob
+    def glob(patterns, positional_flags = 0, flags: positional_flags, base: nil, sort: true)
+      raise ArgumentError, "expected true or false as sort: #{sort.inspect}" if sort != true && sort != false
+      flags = flags.to_int if !flags.is_a?(Integer) && flags.respond_to?(:to_int)
+      raise TypeError, "no implicit conversion of #{flags.class} into Integer" unless flags.is_a?(Integer)
+      base = File.path(base) unless base.nil?
+      base = nil if base == ''
+      patterns = [patterns] unless patterns.is_a?(Array)
+      patterns = patterns.map { |pattern| File.path(pattern) }
+      raise ArgumentError, 'nul-separated glob pattern' if patterns.any? { |pat| pat.include?("\0") }
+
+      results = [] unless block_given?
+      patterns.each do |pattern|
+        encoding = pattern.encoding
+        pattern = pattern.encode('UTF-8') if RUBY_PLATFORM.include?('darwin') && !pattern.ascii_only?
+        expand_braces(pattern, flags) do |expanded|
+          next if expanded.empty?
+          Glob
+            .new(expanded, flags, base, sort)
+            .each do |path|
+              path = path.encode(encoding) unless path.encoding == encoding
+              if results
+                results << path
+              else
+                yield path
+              end
+            end
+        end
+      end
+      results
+    end
 
     private
 
-    def glob_pattern(pattern, flags, base)
-      is_absolute = pattern.start_with?(File::SEPARATOR)
-      base_given = !(base.nil? || base == '')
+    # Each alternative is its own sorted glob. Expand the leftmost pair
+    # first, splitting only at commas belonging to that pair.
+    def expand_braces(pattern, flags, &block)
+      return yield pattern unless pattern.include?('{')
 
-      unless base_given
-        if is_absolute
-          longest_real_path = pattern.split(File::SEPARATOR).take_while { |part| part !~ /\*|\?|\[|\{/ }
-          base = longest_real_path.join(File::SEPARATOR)
-          base = File.split(base).first unless File.directory?(base)
-        else
-          base = Dir.pwd
+      depth = 0
+      escaped = false
+      alternatives = []
+      opening = start = nil
+      pattern.each_char.with_index do |char, index|
+        if escaped
+          escaped = false
+        elsif char == '\\' && flags & File::FNM_NOESCAPE == 0
+          escaped = true
+        elsif char == '{'
+          if depth.zero?
+            opening = index
+            start = index + 1
+          end
+          depth += 1
+        elsif char == ',' && depth == 1
+          alternatives << pattern[start...index]
+          start = index + 1
+        elsif char == '}' && depth.positive?
+          depth -= 1
+          next unless depth.zero?
+
+          alternatives << pattern[start...index]
+          alternatives.each do |part|
+            expand_braces(pattern[0...opening] + part + pattern[(index + 1)..], flags, &block)
+          end
+          return
         end
       end
-      return unless File.directory?(base)
+      yield pattern if depth.zero?
+    end
+  end
 
-      follow_symlinks = pattern.match?(/(\A|[^*])\*#{File::SEPARATOR}/)
-      start_with_dot = pattern.start_with?('.')
-      dot_slash = pattern.start_with?('./')
-      end_with_slash = pattern.end_with?(File::SEPARATOR)
-
-      # Only a recursive wildcard can cross more separators than the pattern contains.
-      relative_pattern = is_absolute ? pattern.delete_prefix(base).delete_prefix('/') : pattern.delete_prefix('./')
-      max_depth = relative_pattern.count('/') unless pattern.include?('**')
-
-      recurse =
-        lambda do |dir, depth|
-          dir_to_match = dir
-          if is_absolute
-            dir_to_match = File.join(base, dir)
-          elsif end_with_slash && !dir.end_with?('/')
-            if dir == '.' && !start_with_dot
-              dir_to_match = '/' if base_given
-            else
-              dir_to_match = dir + '/'
-            end
+  class Glob
+    def initialize(pattern, flags, base, sort)
+      @prefix = pattern[%r{\A/*}]
+      @base = base
+      @sort = sort
+      @dotmatch = flags & File::FNM_DOTMATCH != 0
+      @parts =
+        pattern
+          .scan(%r{([^/]+)(/*)})
+          .map do |name, separator|
+            matcher = name == '**' && !separator.empty? ? :recursive : glob_matcher(name, flags)
+            [matcher, separator, name.start_with?('.') || @dotmatch]
           end
+    end
 
-          return if File.symlink?(dir) && !follow_symlinks
+    def each(&block)
+      return yield @prefix if @parts.empty?
+      directory = @prefix.empty? ? (@base || '.') : @prefix
+      return if @base && @prefix.empty? && !File.directory?(directory)
+      walk(directory, @prefix, [0], false, &block)
+    end
 
-          yield dir_to_match if File.fnmatch(pattern, dir_to_match, flags)
-          return if max_depth && depth > max_depth
+    private
 
-          Dir
-            .children(File.join(base, dir))
-            &.each do |path|
-              relative_path = File.join(dir, path)
-              relative_path.sub!(%r{^\./}, '') unless dot_slash
-              path_to_match = is_absolute ? File.join(base, relative_path) : relative_path
-              if File.directory?(File.join(base, relative_path))
-                recurse.(relative_path, depth + 1)
-              elsif File.fnmatch(pattern, path_to_match, flags)
-                yield path_to_match
+    def glob_matcher(name, flags)
+      escape = flags & File::FNM_NOESCAPE == 0
+      return name unless name.match?(/[?*\[\\]/)
+
+      literal = +''
+      source = +''
+      wildcard = false
+      index = 0
+      while index < name.size
+        char = name[index]
+        index += 1
+        if escape && char == '\\' && index < name.size
+          char = name[index]
+          index += 1
+        elsif char == '*' || char == '?'
+          source << (char == '*' ? '.*' : '.')
+          index += 1 while char == '*' && name[index] == '*'
+          wildcard = true
+          next
+        elsif char == '['
+          group, index = character_class(name, index, escape)
+          return /(?!)/ unless group
+          source << group
+          wildcard = true
+          next
+        end
+        literal << char
+        source << Regexp.escape(char)
+      end
+      return literal unless wildcard
+      Regexp.new("\\A#{source}\\z", Regexp::MULTILINE)
+    end
+
+    # Escape class members individually so glob syntax cannot introduce
+    # regexp constructs such as nested character classes or intersections.
+    def character_class(name, index, escape)
+      negate = name[index] == '!' || name[index] == '^'
+      index += 1 if negate
+      members = +''
+      while index < name.size
+        if name[index] == ']'
+          return negate ? '.' : '(?!)', index + 1 if members.empty?
+          return "[#{negate ? '^' : ''}#{members}]", index + 1
+        end
+        index += 1 if escape && name[index] == '\\'
+        first = name[index]
+        return unless first
+        members << Regexp.escape(first)
+        index += 1
+        next unless name[index] == '-' && name[index + 1] != ']'
+
+        index += 1
+        index += 1 if escape && name[index] == '\\'
+        last = name[index]
+        return unless last
+        # Reversed ranges in a glob match just their endpoints.
+        members << '-' if first <= last
+        members << Regexp.escape(last)
+        index += 1
+      end
+      nil
+    end
+
+    # An index identifies the next component to match. A recursive wildcard
+    # can both consume a directory and match zero levels, so several indices
+    # can be active in the same directory. Visit each child only once.
+    def walk(directory, prefix, indices, descending, &block)
+      active = indices.dup
+      active.each do |i|
+        next unless @parts[i].first == :recursive
+        if i + 1 == @parts.length
+          yield prefix unless prefix.empty?
+          yield '/' if prefix.empty? && @base
+        elsif !active.include?(i + 1)
+          active << i + 1
+        end
+      end
+
+      literal = @parts[active.first].first
+      direct = active.size == 1 && literal.is_a?(String)
+      if direct
+        entries = [literal]
+      else
+        entries = children(directory)
+        return unless entries
+        entries << '.' if !descending && (@dotmatch || (indices.size == 1 && @parts[indices.first].last))
+        entries.sort! if @sort
+      end
+
+      entries.each do |entry|
+        child = nil
+        branches = nil
+        slash = '/'
+        active.each do |i|
+          matcher, separator, dot = @parts[i]
+          next if !dot && entry.start_with?('.')
+          if matcher == :recursive
+            next if entry == '.'
+            child ||= File.join(directory, entry)
+            next unless File.directory?(child) && !File.symlink?(child)
+            (branches ||= []) << i
+          elsif direct || (matcher.is_a?(Regexp) ? matcher.match?(entry) : matcher == entry)
+            if separator.empty?
+              if direct
+                child ||= File.join(directory, entry)
+                next unless File.exist?(child) || File.symlink?(child)
+              end
+              yield prefix + entry
+            else
+              child ||= File.join(directory, entry)
+              next unless File.directory?(child)
+              if i + 1 == @parts.size
+                yield prefix + entry + separator
+              else
+                slash = separator
+                (branches ||= []) << i + 1
               end
             end
-        rescue Errno::EACCES
-          :noop
+          end
         end
+        if branches
+          branches.uniq! if branches.size > 1
+          walk(child, prefix + entry + slash, branches, !direct, &block)
+        end
+      end
+    end
 
-      recurse.('.', 0)
-
+    def children(directory)
+      Dir.children(directory)
+    rescue Errno::EACCES, Errno::ENOENT, Errno::ENOTDIR
       nil
     end
   end
+
+  private_constant :Glob
 
   def initialize(path, encoding: nil)
     encoding = encoding.nil? ? Encoding.find('filesystem') : Encoding.find(encoding)
