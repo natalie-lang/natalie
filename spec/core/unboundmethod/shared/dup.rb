@@ -18,7 +18,6 @@ describe :unboundmethod_dup, shared: true do
     end
 
     it "copies the finalizer" do
-      NATFIXME 'copies the finalizer', exception: SpecFailedException, condition: ['UnboundMethod#dup copies the finalizer', 'UnboundMethod#clone copies the finalizer'].include?(MSpec.current.state.description) do
       code = <<-'RUBY'
         obj = Class.instance_method(:instance_method)
 
@@ -30,7 +29,6 @@ describe :unboundmethod_dup, shared: true do
       RUBY
 
       ruby_exe(code).lines.sort.should == ["finalized\n", "finalized\n"]
-      end
     end
   end
 end

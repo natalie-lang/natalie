@@ -833,14 +833,12 @@ describe "Marshal.dump" do
     end
 
     it "dumps without marshaling any attached finalizer" do
-      NATFIXME 'ObjectSpace finalizers are unavailable', exception: NoMethodError, message: "undefined method 'define_finalizer' for module ObjectSpace" do
-        obj = Object.new
-        finalizer = Object.new
-        def finalizer.noop(_)
-        end
-        ObjectSpace.define_finalizer(obj, finalizer.method(:noop))
-        Marshal.load(Marshal.dump(obj)).class.should == Object
+      obj = Object.new
+      finalizer = Object.new
+      def finalizer.noop(_)
       end
+      ObjectSpace.define_finalizer(obj, finalizer.method(:noop))
+      Marshal.load(Marshal.dump(obj)).class.should == Object
     end
 
     it "uses object links for objects repeatedly dumped" do

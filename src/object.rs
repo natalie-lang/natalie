@@ -884,6 +884,7 @@ pub(crate) fn nat_rust_object_dup(env: crate::env::EnvRef, source: Value) -> Rub
         if info.raw_object_type() == STRING {
             crate::string_object::copy_associated(source, copy);
         }
+        crate::finalizer::copy(source, copy);
         nat_rust_invoke_initialize_dup(env, source, copy)?;
         Ok(copy)
     })();
@@ -905,6 +906,7 @@ pub(crate) fn clone_object(env: crate::env::EnvRef, source: Value, freeze: Value
     let copy = copy_object_cell(env, &data)?;
     copy_singleton_classes(env, &data, copy)?;
 
+    crate::finalizer::copy(source, copy);
     invoke_initialize_clone(env, source, copy, freeze)?;
     if freeze.is_true() || (freeze.is_nil() && data.is_frozen()) {
         nat_rust_freeze_value(copy);

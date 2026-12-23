@@ -50,9 +50,7 @@ describe :binding_clone, shared: true do
         exit 0
       RUBY
 
-      NATFIXME 'ObjectSpace finalizers are unavailable', exception: SpecFailedException, message: 'Expected exit status' do
-        ruby_exe(code).lines.sort.should == ["finalized\n", "finalized\n"]
-      end
+      ruby_exe(code).lines.sort.should == ["finalized\n", "finalized\n"]
     end
   end
 end

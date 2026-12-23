@@ -55,6 +55,23 @@ describe 'GC' do
     events.should == [id]
   end
 
+  def copy_finalizers(callback)
+    source = Object.new
+    ObjectSpace.define_finalizer(source, callback)
+    duplicate = source.dup
+    clone = source.clone
+    ObjectSpace.undefine_finalizer(source)
+    [duplicate.object_id, clone.object_id]
+  end
+
+  it 'copies finalizers to independent registrations with the new object IDs' do
+    events = []
+    callback = proc { |id| events << id }
+    ids = Fiber.new { copy_finalizers(callback) }.resume
+    GC.start
+    events.sort.should == ids.sort
+  end
+
   def register_callbacks(events)
     target = Object.new
     ObjectSpace.define_finalizer(target, record_collection(events, :first))

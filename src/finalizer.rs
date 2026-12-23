@@ -40,6 +40,14 @@ pub(crate) fn enqueue(mut marked: impl FnMut(Value) -> bool) {
     });
 }
 
+pub(crate) fn copy(source: Value, target: Value) {
+    REGISTRY.with(|registry| {
+        if let Some(callbacks) = registry.live.get(&source.to_bits()).cloned() {
+            registry.live.insert(target.to_bits(), callbacks);
+        }
+    });
+}
+
 pub(crate) fn clear() {
     REGISTRY.with(|registry| {
         registry.live.clear();
