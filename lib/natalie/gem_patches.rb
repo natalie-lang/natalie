@@ -20,11 +20,21 @@ module Natalie
       return unless patches
 
       engine = Gem::Version.new(RUBY_ENGINE_VERSION)
-      matches =
+      eligible =
         patches.select do |patch|
-          Gem::Requirement.new(patch.fetch('versions')).satisfied_by?(spec.version) &&
-            (!patch.key?('natalie') || Gem::Requirement.new(patch.fetch('natalie')).satisfied_by?(engine))
+          !patch.key?('natalie') || Gem::Requirement.new(patch.fetch('natalie')).satisfied_by?(engine)
         end
+      matches = eligible.select { |patch| Gem::Requirement.new(patch.fetch('versions')).satisfied_by?(spec.version) }
+      tentative = matches.empty?
+      if tentative
+        matches =
+          eligible
+            .select do |patch|
+              patch.key?('possible_versions') &&
+                Gem::Requirement.new(patch.fetch('possible_versions')).satisfied_by?(spec.version)
+            end
+            .uniq { |patch| patch.fetch('file') }
+      end
       return if matches.empty?
       raise Gem::InstallError, "Multiple patches for #{spec.full_name} on Natalie #{engine}" if matches.size > 1
 
@@ -40,9 +50,14 @@ module Natalie
         end
 
         args = ['patch', '-u', '-f', '-F', '0', '-p1', '-i', patch.path]
-        unless system(*args, '--dry-run', '-s', chdir: gem_dir) && system(*args, chdir: gem_dir)
+        unless system(*args, '--dry-run', '-s', chdir: gem_dir)
+          if tentative
+            warn "Patch #{filename} did not apply to #{spec.full_name}, continuing without it"
+            return
+          end
           raise Gem::InstallError, "Could not patch #{spec.full_name}"
         end
+        raise Gem::InstallError, "Could not patch #{spec.full_name}" unless system(*args, chdir: gem_dir)
       end
     end
 

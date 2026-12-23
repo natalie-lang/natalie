@@ -130,6 +130,10 @@ class RubyGemsTest < Minitest::Test
           {"file":"future.patch","versions":[">= 2.0"],"natalie":["> ENGINE"]},
           {"file":"example-1.0.patch","versions":["= 2.0"],"natalie":[">= ENGINE","<= ENGINE"]},
           {"file":"example-1.0.patch","versions":["= 2.2"],"natalie":[">= 0","< ENGINE"]}
+        ]},"next":{"patches":[
+          {"file":"example-1.0.patch","versions":["= 1.0.3"],"possible_versions":[">= 1.0.3"]},
+          {"file":"specific.patch","versions":["= 1.1.0"]},
+          {"file":"future.patch","versions":["= 0.9"],"possible_versions":[">= 1.0"],"natalie":["> ENGINE"]}
         ]}}
       JSON
       File.write(File.join(dir, 'example-1.0.patch'), <<~PATCH)
@@ -139,6 +143,10 @@ class RubyGemsTest < Minitest::Test
         -before
         +after
       PATCH
+      File.write(
+        File.join(dir, 'specific.patch'),
+        File.read(File.join(dir, 'example-1.0.patch')).sub('+after', '+specific'),
+      )
       code = <<~'RUBY'
         require 'rubygems'
         require 'natalie/gem_patches'
@@ -153,11 +161,19 @@ class RubyGemsTest < Minitest::Test
           Natalie::GemPatches.apply(Gem::Specification.new('example', version), directory)
           puts "#{version}: #{File.read(path).strip}"
         end
+        [['1.0.9', 'before'], ['1.1.0', 'before'], ['2.0', 'changed'], ['0.8', 'before']].each do |version, content|
+          path = File.join(ARGV.fetch(0), 'example.rb')
+          File.write(path, content + "\n")
+          Natalie::GemPatches.apply(Gem::Specification.new('next', version), ARGV.fetch(0))
+          puts "fallback: #{File.read(path).strip}"
+        end
       RUBY
       env = { 'PATH' => "#{dir}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}", 'NATALIE_PATCH_FIXTURES' => dir }
       stdout, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, env:)
       assert status.success?, stderr
-      assert_empty stderr
+      assert_includes stderr, 'did not apply to next-2.0'
+      assert_equal ["fallback: after\n", "fallback: specific\n", "fallback: changed\n", "fallback: before\n"],
+                   stdout.lines.grep(/^fallback:/)
       assert_equal ["2.0: after\n", "2.1: before\n", "2.2: before\n"], stdout.lines.grep(/^2\./)
       assert_equal ["1.0: after\n", "1.2: after\n", "1.1.pre: before\n", "1.3: before\n"], stdout.lines.grep(/^1\./)
     end
