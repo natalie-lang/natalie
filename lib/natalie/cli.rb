@@ -148,6 +148,9 @@ class Natalie::CLI
           options[:print_objects] = true
         end
 
+        opts.on('-W[LEVEL]', %w[0 1 2], 'Set warning level (0, 1, or 2)') do |level|
+          options[:warnings] = { '0' => nil, '1' => false, '2' => true }.fetch(level, true)
+        end
         opts.on('-w', 'Turn on verbose mode / warnings') { options[:warnings] = true }
 
         opts.on('--enable-frozen-string-literal', 'Freeze all string literals (default: disabled)') do
@@ -345,7 +348,7 @@ class Natalie::CLI
   def build_preamble_nodes
     loc = parser.ast.location
     nodes = options[:require].map { |lib| build_require_node(lib, loc) }
-    nodes << build_verbose_node(loc) if options[:warnings]
+    nodes << build_verbose_node(loc) if options.key?(:warnings)
     nodes
   end
 
@@ -359,16 +362,16 @@ class Natalie::CLI
   end
 
   def build_verbose_node(location)
-    Prism::GlobalVariableWriteNode.new(
-      nil,
-      nil,
-      location,
-      0,
-      :$VERBOSE,
-      location,
-      Prism.true_node(location: location),
-      location,
-    )
+    value =
+      case options[:warnings]
+      when nil
+        Prism.nil_node(location: location)
+      when false
+        Prism.false_node(location: location)
+      else
+        Prism.true_node(location: location)
+      end
+    Prism::GlobalVariableWriteNode.new(nil, nil, location, 0, :$VERBOSE, location, value, location)
   end
 
   def parser
