@@ -711,6 +711,8 @@ file 'build/runtime.rs.o' => %w[
        src/array_storage.rs
        src/backtrace.rs
        src/block.rs
+       src/bootstrap.rs
+       src/finalizer.rs
        src/byte_buffer.rs
        src/bsearch.rs
        src/c_extension.rs

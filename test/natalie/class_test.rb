@@ -43,6 +43,16 @@ describe 'class' do
   end
 
   describe 'allocation' do
+    it 'binds the constructors inherited from Class to their receivers' do
+      klass = Class.new
+      %i[new allocate].each do |name|
+        constructor = Class.instance_method(name)
+        constructor.owner.should equal(Class)
+        constructor.bind(klass).should == klass.method(name)
+        constructor.bind_call(klass).class.should equal(klass)
+      end
+    end
+
     it 'uses the inherited storage layout for native subclasses' do
       allocator = BasicObject.method(:allocate).unbind
       [Array, Hash, String].each do |base|

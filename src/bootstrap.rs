@@ -175,7 +175,7 @@ impl Boot {
         crate::global_env::install_write_hook(self.env, self.symbol(name)?, hook)
     }
 
-    fn checked_singleton_method(&self, target: Value, name: &CStr, function: crate::method::CheckedMethodFn) -> RubyResult<()> {
+    fn checked_method(&self, target: Value, name: &CStr, function: crate::method::CheckedMethodFn) -> RubyResult<()> {
         let name = self.symbol(name)?;
         let scope = crate::env::env_lexical_scope(self.env);
         unsafe {
@@ -195,13 +195,13 @@ impl Boot {
     }
 }
 
-/// BasicObject.new and BasicObject.allocate.
+/// Class#new and Class#allocate.
 ///
 /// # Safety
 ///
 /// `env`, `class`, the argument frame `args`, and `block` (if any) are live,
 /// as the method dispatcher supplies them.
-unsafe extern "C" fn basic_object_new(
+unsafe extern "C" fn class_new(
     env: crate::env::EnvRef,
     class: Value,
     args: *mut c_void,
@@ -215,7 +215,7 @@ unsafe extern "C" fn basic_object_new(
 ///
 /// `env` is live and `args` points to a live native argument frame, as the
 /// method dispatcher supplies them.
-unsafe extern "C" fn basic_object_allocate(
+unsafe extern "C" fn class_allocate(
     env: crate::env::EnvRef,
     class: Value,
     args: *mut c_void,
@@ -291,9 +291,8 @@ fn build(boot: &Boot) -> RubyResult<()> {
         boot.named_class(enumerator, enumerator, c"ArithmeticSequence", Some(ARITHMETIC_SEQUENCE))?,
     );
 
-    let basic_object_singleton = boot.singleton(basic_object)?;
-    boot.checked_singleton_method(basic_object_singleton, c"new", basic_object_new)?;
-    boot.checked_singleton_method(basic_object_singleton, c"allocate", basic_object_allocate)?;
+    boot.checked_method(class, c"new", class_new)?;
+    boot.checked_method(class, c"allocate", class_allocate)?;
 
     for (name, object_type, builtin) in
         [(c"NilClass", NIL, BuiltinClass::Nil), (c"TrueClass", TRUE, BuiltinClass::True), (c"FalseClass", FALSE, BuiltinClass::False)]
