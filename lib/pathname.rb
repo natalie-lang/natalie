@@ -33,6 +33,15 @@ class Pathname
     self.class.new(File.basename(@path, *args))
   end
 
+  def children(with_directory = true)
+    Dir.children(@path).map { |name| with_directory ? self + name : self.class.new(name) }
+  end
+
+  def each_child(with_directory = true, &block)
+    return enum_for(:each_child, with_directory) unless block
+    children(with_directory).each(&block)
+  end
+
   def dirname
     self.class.new(File.dirname(@path))
   end
