@@ -1430,7 +1430,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/method/private_spec.rb
 - [x] core/method/protected_spec.rb
 - [x] core/method/public_spec.rb
-- [ ] core/method/receiver_spec.rb
+- [x] core/method/receiver_spec.rb
 - [-] core/method/source_location_spec.rb
 - [ ] core/method/source_range_spec.rb
 - [ ] core/method/super_method_spec.rb

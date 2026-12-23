@@ -231,6 +231,7 @@ crate::rust_method::rust_method!(nat_rust_method_object_eq, |_, method, args, _,
     Ok(Value::from_bool(left.receiver.to_bits() == right.receiver.to_bits() && same_method))
 });
 crate::rust_method::rust_method!(nat_rust_method_object_owner, |_, method, _, _, _| Ok(parts(method).owner));
+crate::rust_method::rust_method!(nat_rust_method_object_receiver, |_, method, _, _, _| Ok(method_data(method).receiver));
 crate::rust_method::rust_method!(nat_rust_method_object_arity, |_, method, _, _, _| Ok(Value::from_fixnum(parts(method).arity as i64)));
 crate::rust_method::rust_method!(nat_rust_method_object_name_method, |_, method, _, _, _| {
     let parts = parts(method);
