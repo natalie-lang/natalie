@@ -125,7 +125,12 @@ class RubyGemsTest < Minitest::Test
       SH
       File.chmod(0o755, curl)
       File.write(File.join(dir, 'index.json'), <<~JSON)
-        {"example":{"patches":[{"file":"example-1.0.patch","versions":[">= 1.0","<= 1.2"]}]}}
+        {"example":{"patches":[
+          {"file":"example-1.0.patch","versions":[">= 1.0","<= 1.2"]},
+          {"file":"future.patch","versions":[">= 2.0"],"natalie":["> ENGINE"]},
+          {"file":"example-1.0.patch","versions":["= 2.0"],"natalie":[">= ENGINE","<= ENGINE"]},
+          {"file":"example-1.0.patch","versions":["= 2.2"],"natalie":[">= 0","< ENGINE"]}
+        ]}}
       JSON
       File.write(File.join(dir, 'example-1.0.patch'), <<~PATCH)
         --- a/example.rb
@@ -138,7 +143,9 @@ class RubyGemsTest < Minitest::Test
         require 'rubygems'
         require 'natalie/gem_patches'
 
-        %w[1.0 1.2 1.1.pre 1.3].each do |version|
+        index = File.join(ARGV.fetch(0), 'index.json')
+        File.write(index, File.read(index).gsub('ENGINE', RUBY_ENGINE_VERSION))
+        %w[1.0 1.2 1.1.pre 1.3 2.0 2.1 2.2].each do |version|
           directory = File.join(ARGV.fetch(0), version)
           Dir.mkdir(directory)
           path = File.join(directory, 'example.rb')
@@ -150,6 +157,8 @@ class RubyGemsTest < Minitest::Test
       env = { 'PATH' => "#{dir}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}", 'NATALIE_PATCH_FIXTURES' => dir }
       stdout, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, env:)
       assert status.success?, stderr
+      assert_empty stderr
+      assert_equal ["2.0: after\n", "2.1: before\n", "2.2: before\n"], stdout.lines.grep(/^2\./)
       assert_equal ["1.0: after\n", "1.2: after\n", "1.1.pre: before\n", "1.3: before\n"], stdout.lines.grep(/^1\./)
     end
   end

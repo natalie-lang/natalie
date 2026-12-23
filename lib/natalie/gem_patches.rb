@@ -17,10 +17,18 @@ module Natalie
       return if spec.version.prerelease?
 
       patches = index.dig(spec.name, 'patches')
-      entry = patches&.find { |patch| Gem::Requirement.new(patch.fetch('versions')).satisfied_by?(spec.version) }
-      return unless entry
+      return unless patches
 
-      filename = entry.fetch('file')
+      engine = Gem::Version.new(RUBY_ENGINE_VERSION)
+      matches =
+        patches.select do |patch|
+          Gem::Requirement.new(patch.fetch('versions')).satisfied_by?(spec.version) &&
+            (!patch.key?('natalie') || Gem::Requirement.new(patch.fetch('natalie')).satisfied_by?(engine))
+        end
+      return if matches.empty?
+      raise Gem::InstallError, "Multiple patches for #{spec.full_name} on Natalie #{engine}" if matches.size > 1
+
+      filename = matches.first.fetch('file')
       unless filename.is_a?(String) && filename.match?(/\A[\w-][\w.-]*\.patch\z/)
         raise Gem::InstallError, "Invalid Natalie patch filename for #{spec.full_name}: #{filename.inspect}"
       end
