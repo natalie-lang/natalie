@@ -49,6 +49,7 @@ pub(crate) unsafe trait ObjectType {
 /// value refers to a live object cell. A handle on the stack keeps its object
 /// alive, because the collector scans stacks conservatively. A handle stored
 /// in memory the collector doesn't trace is not a root.
+#[repr(transparent)]
 pub(crate) struct Gc<T>(NonNull<T>);
 
 impl<T> Gc<T> {

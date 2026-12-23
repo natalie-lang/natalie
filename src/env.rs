@@ -661,6 +661,10 @@ pub(crate) struct StackEnv {
 }
 
 const _: () = assert!(core::mem::size_of::<StackEnv>() == 184);
+
+// SendInstruction loads this nullable pointer directly in the integer fast path.
+const _: () = assert!(core::mem::offset_of!(StackEnv, references.refinements) == 56);
+const _: () = assert!(core::mem::offset_of!(EnvCell, data.references.refinements) == 56);
 const _: () = assert!(core::mem::offset_of!(StackEnv, references) == 8);
 const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 160);
 const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 168);

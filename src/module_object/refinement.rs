@@ -144,10 +144,15 @@ crate::rust_method::rust_method!(nat_rust_refinement_target, |_, receiver, _, _,
     Ok(ModuleRef::expect(receiver).refined_target().map_or(Value::NIL, ModuleRef::value))
 });
 
+#[inline]
 pub(crate) fn lookup(env: EnvRef, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> Option<TableMethod> {
     let Some(active) = refinements(env) else {
         return crate::thread_object::find_dispatch_method(scope, name);
     };
+    lookup_active(active, scope, name)
+}
+
+fn lookup_active(active: Gc<ArrayObject>, scope: *mut c_void, name: crate::symbol_object::SymbolRef) -> Option<TableMethod> {
     // The ordinary dispatch and ancestor caches have no lexical key.
     let lock = GcLock::new();
     let mut node = Some(ModuleRef::expect_ptr(scope));

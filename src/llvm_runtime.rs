@@ -1442,18 +1442,16 @@ unsafe extern "C" fn nat_llvm_send_checked_cached(
     unsafe { crate::env::set_location(env, file, line as usize) };
     let values = unsafe { crate::encoding::raw_slice_of(argv, argc as usize) };
     // Ordinary positional sends need no block conversion, setter result or break target.
-    if keywords == 0
-        && block.is_nil()
-        && setter == 0
-        && !crate::native_profiler::nat_rust_profiler_enabled()
-        && crate::env::refinements(env).is_none()
-    {
+    if keywords == 0 && block.is_nil() && setter == 0 && !crate::native_profiler::nat_rust_profiler_enabled() {
         if let [other] = values {
             if let (Some(left), Some(right)) = (receiver.as_fixnum(), other.as_fixnum()) {
-                let op = unsafe { core::ffi::CStr::from_ptr(name) };
-                if let Some(value) = crate::integer_methods::try_fixnum_operator(op, left, right) {
-                    *payload = value.to_bits();
-                    return Status::Ok;
+                // Only the direct operator shortcut skips lexical method lookup.
+                if crate::env::refinements(env).is_none() {
+                    let op = unsafe { core::ffi::CStr::from_ptr(name) };
+                    if let Some(value) = crate::integer_methods::try_fixnum_operator(op, left, right) {
+                        *payload = value.to_bits();
+                        return Status::Ok;
+                    }
                 }
             }
         }
@@ -2569,9 +2567,4 @@ pub(crate) unsafe fn nat_rust_init_builtin_file(name: *const c_char, status: Sta
     }
     let _ = payload;
     crate::abort()
-}
-
-#[no_mangle]
-extern "C" fn nat_llvm_unrefined(env: crate::env::EnvRef) -> bool {
-    crate::env::refinements(env).is_none()
 }
