@@ -819,6 +819,7 @@ pub(crate) fn nat_rust_kernel_exit(
     let outcome = match operation {
         KernelExit::Exit => kernel_exit(env, argument),
         KernelExit::ExitBang => read_global(env, c"$NAT_at_exit_handlers")
+            .inspect(|_| crate::finalizer::clear())
             .and_then(|handlers| send_without_arguments(env, handlers, c"clear"))
             .and_then(|_| kernel_exit(env, argument)),
         KernelExit::Abort => kernel_abort(env, argument),

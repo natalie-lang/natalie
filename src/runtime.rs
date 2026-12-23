@@ -42,6 +42,7 @@ mod etc_module;
 mod exception_object;
 mod fiber_object;
 mod file_object;
+mod finalizer;
 mod float_object;
 mod gc;
 mod global_env;

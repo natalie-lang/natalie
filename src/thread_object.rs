@@ -881,8 +881,18 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
     deliver_pending(env, current_thread_value(), Checkpoint::Blocking).map(|_| Value::NIL)
 });
 
+// Only this thread mutates its held mutex list during normal execution.
+// Defer Ruby callbacks that could attempt to acquire the same mutex.
+pub(crate) fn can_run_finalizers() -> bool {
+    let thread = current_thread_value();
+    is_main_thread(thread) && unsafe { crate::gc::nat_rust_gc_lock_held() == 0 && (*thread_data(thread).mutexes.get()).len() == 0 }
+}
+
 /// Delivers the current thread's pending interrupts for native checkpoints.
 pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoint: Checkpoint) -> RubyResult<Value> {
+    if checkpoint == Checkpoint::NonBlocking {
+        crate::finalizer::checkpoint(env);
+    }
     crate::signal_module::deliver_pending(env)?;
     let thread = current_thread_value();
     if thread_data(thread).interrupts.pending.load(core::sync::atomic::Ordering::Acquire) {

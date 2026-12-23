@@ -1612,10 +1612,10 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [ ] core/objectspace/_id2ref_spec.rb
 - [ ] core/objectspace/count_objects_spec.rb
-- [ ] core/objectspace/define_finalizer_spec.rb
+- [x] core/objectspace/define_finalizer_spec.rb
 - [ ] core/objectspace/each_object_spec.rb
 - [ ] core/objectspace/garbage_collect_spec.rb
-- [ ] core/objectspace/undefine_finalizer_spec.rb
+- [x] core/objectspace/undefine_finalizer_spec.rb
 - [x] core/objectspace/weakmap_spec.rb
 
 ### core/objectspace/weakkeymap
