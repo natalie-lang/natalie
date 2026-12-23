@@ -379,3 +379,21 @@ describe 'NoMatchingPatternError' do
     NoMatchingPatternError.superclass.should == StandardError
   end
 end
+
+describe 'hash patterns' do
+  it 'reports the missing key and deconstructed hash' do
+    value = { x: 1 }
+    begin
+      value => { y: }
+      raise 'matched a missing key'
+    rescue NoMatchingPatternKeyError => error
+      error.key.should == :y
+      error.matchee.should == value
+    end
+  end
+
+  it 'matches a nested hash and an array in an alternative' do
+    ({ data: { code: { name: 'CLOSED' } } } in { data: { code: { name: 'CLOSED' } } }).should == true
+    (['CHARSET', 1] in /CHARSET/ | Array[/CHARSET/, *]).should == true
+  end
+end

@@ -835,12 +835,13 @@ module Natalie
         instructions
       end
 
+      def pattern_temporary
+        @case_pattern_temporary = (@case_pattern_temporary || 0) + 1
+        :"case_pattern:#{@case_pattern_temporary}"
+      end
+
       def transform_case_match_node(node, used:)
-        temporary =
-          lambda do
-            @case_pattern_temporary = (@case_pattern_temporary || 0) + 1
-            :"case_pattern:#{@case_pattern_temporary}"
-          end
+        temporary = -> { pattern_temporary }
         subject = temporary.call
         deconstructed = temporary.call
         instructions = [
@@ -853,7 +854,8 @@ module Natalie
         node.conditions.each do |clause|
           guard = clause.pattern if clause.pattern.is_a?(Prism::IfNode) || clause.pattern.is_a?(Prism::UnlessNode)
           pattern = guard ? guard.statements.body.first : clause.pattern
-          matcher = Transformers::CasePattern.new(pattern.location, temporary:)
+          raise_missing = !node.else_clause && node.conditions.size == 1 && pattern.is_a?(Prism::HashPatternNode)
+          matcher = Transformers::CasePattern.new(pattern.location, temporary:, raise_missing:)
           predicate = matcher.match(pattern, matcher.read(subject), deconstructed:)
           instructions << transform_expression(predicate, used: true)
           if guard
@@ -865,7 +867,9 @@ module Natalie
             instructions << EndInstruction.new(:if)
           end
           instructions << IfInstruction.new
-          instructions << transform_statements_node(clause.statements, used: true)
+          instructions << (
+            clause.statements ? transform_statements_node(clause.statements, used: true) : PushNilInstruction.new
+          )
           instructions << ElseInstruction.new(:if)
         end
 
@@ -2460,38 +2464,36 @@ module Natalie
         instructions
       end
 
-      def transform_match_predicate_node(node, used:)
+      def transform_pattern_match(node, used:, required:)
+        subject = pattern_temporary
+        matcher =
+          Transformers::CasePattern.new(node.location, temporary: -> { pattern_temporary }, raise_missing: required)
+        value = matcher.read(subject)
+        expression = matcher.match(node.pattern, value)
+        if required
+          location = node.location
+          klass = Prism::ConstantPathNode.new(nil, nil, location, 0, nil, :NoMatchingPatternError, nil, location)
+          message = Prism.call_node(receiver: value, name: :inspect, location:)
+          error = Prism.call_node(receiver: nil, name: :raise, location:, arguments: [klass, message])
+          expression = Prism.or_node(location:, left: expression, right: error)
+        end
         instructions = [
-          TryInstruction.new,
-          *transform_match_required_node(node, used: false),
-          PushTrueInstruction.new,
-          CatchInstruction.new,
-          PushObjectClassInstruction.new,
-          ConstFindInstruction.new(:NoMatchingPatternError, strict: true),
-          CreateArrayInstruction.new(count: 1),
-          MatchExceptionInstruction.new,
-          IfInstruction.new,
-          PushFalseInstruction.new,
-          ElseInstruction.new(:if),
-          PushSelfInstruction.new,
-          PushArgcInstruction.new(0),
-          SendInstruction.new(
-            :raise,
-            args_array_on_stack: false,
-            receiver_is_self: true,
-            with_block: false,
-            has_keyword_hash: false,
-            file: @file.path,
-            line: node.location.start_line,
-          ),
-          EndInstruction.new(:if),
-          EndInstruction.new(:try),
+          *transform_expression(node.value, used: true),
+          VariableSetInstruction.new(subject, local_only: true),
+          *transform_expression(expression, used: used && !required),
         ]
-        instructions << PopInstruction.new unless used
+        instructions << PushNilInstruction.new if required && used
+        instructions << [NotInstruction.new, NotInstruction.new] if !required && used
         instructions
       end
 
+      def transform_match_predicate_node(node, used:)
+        transform_pattern_match(node, used:, required: false)
+      end
+
       def transform_match_required_node(node, used:)
+        return transform_pattern_match(node, used:, required: true) if node.pattern.is_a?(Prism::HashPatternNode)
+
         match_required_node_compiler = Transformers::MatchRequiredNode.new
         code_str = match_required_node_compiler.call(node)
         locals = @locals_stack.last
