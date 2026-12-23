@@ -71,3 +71,11 @@ describe 'Enumerable' do
     end
   end
 end
+
+describe 'Enumerable#sort_by' do
+  it 'sorts a copy even when Array#to_a returns the frozen receiver' do
+    input = [3, 1, 2].freeze
+    input.sort_by { |n| n }.should == [1, 2, 3]
+    input.should == [3, 1, 2]
+  end
+end

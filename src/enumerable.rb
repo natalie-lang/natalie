@@ -893,7 +893,7 @@ module Enumerable
 
   def sort_by(&block)
     return to_enum(:sort_by) { respond_to?(:size) ? size : nil } unless block_given?
-    to_a.sort_by!(&block)
+    entries.sort_by!(&block)
   end
 
   def sum(init = 0)
