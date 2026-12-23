@@ -573,14 +573,16 @@ class RubyGemsTest < Minitest::Test
     Dir.mktmpdir('natalie-gem-cache') do |dir|
       home = File.join(dir, 'repository')
       feature = 'natalie_rg_cached'
+      install_gem(home, 'cached_dependency', '1.0', 'CachedDependency = :original')
       install_gem(home, feature, '1.0', <<~RUBY)
+        require 'cached_dependency'
         module NatalieRGCached
           autoload :Value, '#{feature}/value'
         end
       RUBY
       gem_dir = File.join(home, 'gems', "#{feature}-1.0")
       FileUtils.mkdir_p(File.join(gem_dir, 'lib', feature))
-      File.write(File.join(gem_dir, 'lib', feature, 'value.rb'), 'NatalieRGCached::Value = :original')
+      File.write(File.join(gem_dir, 'lib', feature, 'value.rb'), 'NatalieRGCached::Value = CachedDependency')
 
       platform, stderr, status = run_cli('-e', 'puts RUBY_PLATFORM')
       assert status.success?, stderr
