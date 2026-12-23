@@ -186,6 +186,15 @@ crate::rust_method::rust_method!(nat_rust_class_subclasses_method, |_, class, _,
     });
     Ok(result)
 });
+crate::rust_method::rust_method!(nat_rust_class_attached_object, |env, class, _, _, _| {
+    use crate::errors::{raise, Part};
+    let (singleton, _, attached) = class_kind(class);
+    if !singleton || attached.is_null() {
+        return raise(env, c"TypeError", &[Part::Text(b"'"), Part::Inspect(class), Part::Text(b"' is not a singleton class")]);
+    }
+    Ok(Value::from_bits(attached as u64))
+});
+
 crate::rust_method::rust_method!(nat_rust_class_singleton_class_p, |_, class, _, _, _| {
     Ok(Value::from_bool(unsafe { (*class_data(class)).singleton }))
 });

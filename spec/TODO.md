@@ -266,7 +266,7 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/class
 
 - [x] core/class/allocate_spec.rb
-- [ ] core/class/attached_object_spec.rb
+- [x] core/class/attached_object_spec.rb
 - [-] core/class/dup_spec.rb
 - [ ] core/class/inherited_spec.rb
 - [x] core/class/initialize_spec.rb
