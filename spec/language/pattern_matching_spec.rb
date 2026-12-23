@@ -1292,28 +1292,26 @@ describe "Pattern matching" do
 
   describe "refinements" do
     it "are used for #deconstruct" do
-      NATFIXME 'Module#refine is unsupported', exception: NoMethodError, message: "undefined method 'refine'" do
-        refinery = Module.new do
-          refine Array do
-            def deconstruct
-              [0]
-            end
+      refinery = Module.new do
+        refine Array do
+          def deconstruct
+            [0]
           end
         end
-
-        result = nil
-        Module.new do
-          using refinery
-
-          result =
-            case []
-            in [0]
-              true
-            end
-        end
-
-        result.should == true
       end
+
+      result = nil
+      Module.new do
+        using refinery
+
+        result =
+          case []
+          in [0]
+            true
+          end
+      end
+
+      result.should == true
     end
 
     it "are used for #deconstruct_keys" do
@@ -1342,28 +1340,26 @@ describe "Pattern matching" do
     end
 
     it "are used for #=== in constant pattern" do
-      NATFIXME 'Module#refine is unsupported', exception: NoMethodError, message: "undefined method 'refine'" do
-        refinery = Module.new do
-          refine Array.singleton_class do
-            def ===(obj)
-              obj.is_a?(Hash)
-            end
+      refinery = Module.new do
+        refine Array.singleton_class do
+          def ===(obj)
+            obj.is_a?(Hash)
           end
         end
-
-        result = nil
-        Module.new do
-          using refinery
-
-          result =
-            case {}
-            in Array
-              true
-            end
-        end
-
-        result.should == true
       end
+
+      result = nil
+      Module.new do
+        using refinery
+
+        result =
+          case {}
+          in Array
+            true
+          end
+      end
+
+      result.should == true
     end
   end
 

@@ -1435,7 +1435,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/method/source_range_spec.rb
 - [ ] core/method/super_method_spec.rb
 - [ ] core/method/syntax_tree_spec.rb
-- [-] core/method/to_proc_spec.rb
+- [x] core/method/to_proc_spec.rb
 - [ ] core/method/to_s_spec.rb
 - [x] core/method/unbind_spec.rb
 
@@ -1654,10 +1654,10 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/proc/block_pass_spec.rb
 - [x] core/proc/call_spec.rb
 - [x] core/proc/case_compare_spec.rb
-- [-] core/proc/clone_spec.rb
+- [x] core/proc/clone_spec.rb
 - [x] core/proc/compose_spec.rb
 - [ ] core/proc/curry_spec.rb
-- [-] core/proc/dup_spec.rb
+- [x] core/proc/dup_spec.rb
 - [x] core/proc/element_reference_spec.rb
 - [x] core/proc/eql_spec.rb
 - [x] core/proc/equal_value_spec.rb
@@ -2485,7 +2485,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] language/ensure_spec.rb
 - [-] language/execution_spec.rb
 - [-] language/file_spec.rb
-- [-] language/for_spec.rb
+- [x] language/for_spec.rb
 - [x] language/hash_spec.rb
 - [x] language/heredoc_spec.rb
 - [x] language/if_spec.rb
