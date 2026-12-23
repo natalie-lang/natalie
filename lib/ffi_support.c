@@ -36,6 +36,10 @@ static ffi_type *ffi_type_for(int code) {
         return &ffi_type_sint64;
     case 12:
         return &ffi_type_sint32;
+    case 14:
+        return &ffi_type_sint8;
+    case 15:
+        return &ffi_type_uint32;
     default:
         return &ffi_type_pointer;
     }

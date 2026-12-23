@@ -42,6 +42,7 @@ mod etc_module;
 mod exception_object;
 mod fiber_object;
 mod file_object;
+mod finalizer;
 mod float_object;
 mod gc;
 mod global_env;
@@ -87,6 +88,7 @@ mod time_object;
 mod top_level;
 mod value;
 mod void_p_object;
+mod weak_map;
 
 use args::Args;
 use core::ffi::{c_void, CStr};

@@ -266,7 +266,7 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/class
 
 - [x] core/class/allocate_spec.rb
-- [ ] core/class/attached_object_spec.rb
+- [x] core/class/attached_object_spec.rb
 - [-] core/class/dup_spec.rb
 - [ ] core/class/inherited_spec.rb
 - [x] core/class/initialize_spec.rb
@@ -1272,7 +1272,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/kernel/nil_spec.rb
 - [x] core/kernel/not_match_spec.rb
 - [x] core/kernel/object_id_spec.rb
-- [-] core/kernel/open_spec.rb
+- [x] core/kernel/open_spec.rb
 - [x] core/kernel/p_spec.rb
 - [ ] core/kernel/pp_spec.rb
 - [x] core/kernel/print_spec.rb
@@ -1430,12 +1430,12 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/method/private_spec.rb
 - [x] core/method/protected_spec.rb
 - [x] core/method/public_spec.rb
-- [ ] core/method/receiver_spec.rb
+- [x] core/method/receiver_spec.rb
 - [-] core/method/source_location_spec.rb
 - [ ] core/method/source_range_spec.rb
 - [ ] core/method/super_method_spec.rb
 - [ ] core/method/syntax_tree_spec.rb
-- [-] core/method/to_proc_spec.rb
+- [x] core/method/to_proc_spec.rb
 - [ ] core/method/to_s_spec.rb
 - [x] core/method/unbind_spec.rb
 
@@ -1612,11 +1612,11 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [ ] core/objectspace/_id2ref_spec.rb
 - [ ] core/objectspace/count_objects_spec.rb
-- [ ] core/objectspace/define_finalizer_spec.rb
+- [x] core/objectspace/define_finalizer_spec.rb
 - [ ] core/objectspace/each_object_spec.rb
 - [ ] core/objectspace/garbage_collect_spec.rb
-- [ ] core/objectspace/undefine_finalizer_spec.rb
-- [ ] core/objectspace/weakmap_spec.rb
+- [x] core/objectspace/undefine_finalizer_spec.rb
+- [x] core/objectspace/weakmap_spec.rb
 
 ### core/objectspace/weakkeymap
 
@@ -1630,21 +1630,21 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### core/objectspace/weakmap
 
-- [ ] core/objectspace/weakmap/delete_spec.rb
-- [ ] core/objectspace/weakmap/each_key_spec.rb
-- [ ] core/objectspace/weakmap/each_pair_spec.rb
-- [ ] core/objectspace/weakmap/each_spec.rb
-- [ ] core/objectspace/weakmap/each_value_spec.rb
-- [ ] core/objectspace/weakmap/element_reference_spec.rb
-- [ ] core/objectspace/weakmap/element_set_spec.rb
-- [ ] core/objectspace/weakmap/include_spec.rb
-- [ ] core/objectspace/weakmap/inspect_spec.rb
-- [ ] core/objectspace/weakmap/key_spec.rb
-- [ ] core/objectspace/weakmap/keys_spec.rb
-- [ ] core/objectspace/weakmap/length_spec.rb
-- [ ] core/objectspace/weakmap/member_spec.rb
-- [ ] core/objectspace/weakmap/size_spec.rb
-- [ ] core/objectspace/weakmap/values_spec.rb
+- [x] core/objectspace/weakmap/delete_spec.rb
+- [x] core/objectspace/weakmap/each_key_spec.rb
+- [x] core/objectspace/weakmap/each_pair_spec.rb
+- [x] core/objectspace/weakmap/each_spec.rb
+- [x] core/objectspace/weakmap/each_value_spec.rb
+- [x] core/objectspace/weakmap/element_reference_spec.rb
+- [x] core/objectspace/weakmap/element_set_spec.rb
+- [x] core/objectspace/weakmap/include_spec.rb
+- [x] core/objectspace/weakmap/inspect_spec.rb
+- [x] core/objectspace/weakmap/key_spec.rb
+- [x] core/objectspace/weakmap/keys_spec.rb
+- [x] core/objectspace/weakmap/length_spec.rb
+- [x] core/objectspace/weakmap/member_spec.rb
+- [x] core/objectspace/weakmap/size_spec.rb
+- [x] core/objectspace/weakmap/values_spec.rb
 
 ### core/proc
 
@@ -1654,10 +1654,10 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/proc/block_pass_spec.rb
 - [x] core/proc/call_spec.rb
 - [x] core/proc/case_compare_spec.rb
-- [-] core/proc/clone_spec.rb
+- [x] core/proc/clone_spec.rb
 - [x] core/proc/compose_spec.rb
 - [ ] core/proc/curry_spec.rb
-- [-] core/proc/dup_spec.rb
+- [x] core/proc/dup_spec.rb
 - [x] core/proc/element_reference_spec.rb
 - [x] core/proc/eql_spec.rb
 - [x] core/proc/equal_value_spec.rb
@@ -2480,12 +2480,12 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] language/constants_spec.rb
 - [-] language/def_spec.rb
 - [-] language/defined_spec.rb
-- [-] language/delegation_spec.rb
+- [x] language/delegation_spec.rb
 - [-] language/encoding_spec.rb
 - [x] language/ensure_spec.rb
 - [-] language/execution_spec.rb
 - [-] language/file_spec.rb
-- [-] language/for_spec.rb
+- [x] language/for_spec.rb
 - [x] language/hash_spec.rb
 - [x] language/heredoc_spec.rb
 - [x] language/if_spec.rb

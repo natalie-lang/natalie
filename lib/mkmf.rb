@@ -2,6 +2,16 @@ require 'rbconfig'
 require 'shellwords'
 require 'tmpdir'
 
+class String
+  def funcall_style
+    end_with?(')') ? dup : "#{self}()"
+  end
+
+  def tr_cpp
+    strip.upcase.tr_s('^A-Z0-9_*', '_').tr_s('*', 'P')
+  end
+end
+
 module MakeMakefile
   ROOT = File.expand_path('..', __dir__).freeze
   CONFIG = RbConfig::CONFIG
@@ -9,19 +19,46 @@ module MakeMakefile
   CC = ENV.fetch('CC', 'cc')
   SOURCE_SUFFIXES = %w[c cc cpp cxx].freeze
 
-  def checking_for(description)
+  def message(format, *arguments)
+    printf(format, *arguments)
+    $stdout.flush
+  end
+
+  def checking_for(description, format = nil)
     print "checking for #{description}... "
     result = yield
-    puts(result ? 'yes' : 'no')
+    puts(format ? format % result : (result ? 'yes' : 'no'))
     result
   end
 
-  def with_config(name, default = nil)
-    config_option("--with-#{name}", "--without-#{name}", default)
+  def arg_config(option, default = nil)
+    $arg_config << [option, default]
+    option = option.tr('_', '-')
+    ARGV.reverse_each do |argument|
+      key, value = argument.split('=', 2)
+      return value || true if key&.tr('_', '-') == option
+    end
+    return yield(option) if !default && block_given?
+
+    default
   end
 
-  def enable_config(name, default = nil)
-    config_option("--enable-#{name}", "--disable-#{name}", default)
+  def checking_message(target, place = nil, opt = nil)
+    description = target.to_s.dup
+    place = Array(place).join(',')
+    options = Array(opt).join(',')
+    description << " in #{place}" unless place.empty?
+    description << " with #{options}" unless options.empty?
+    description
+  end
+
+  def with_config(name, default = nil, &block)
+    name = name.sub(/^--with[-_]/, '')
+    config_option("--with-#{name}", "--without-#{name}") { block ? block.call(name, default) : default }
+  end
+
+  def enable_config(name, default = nil, &block)
+    config_option("--enable-#{name}", "--disable-#{name}") { block ? block.call(name, default) : default }
   end
 
   def dir_config(name, default_include = nil, default_lib = nil)
@@ -56,8 +93,14 @@ module MakeMakefile
     [cflags, ldflags, libs]
   end
 
-  def try_compile(source, flags = '')
+  def try_compile(source, flags = '', &block)
+    source = block.call(source) if block
     probe(source, flags, :compile)
+  end
+
+  def try_cpp(source, flags = '', &block)
+    source = block.call(source) if block
+    probe(source, flags, :preprocess)
   end
 
   def try_link(source, flags = '')
@@ -66,6 +109,46 @@ module MakeMakefile
 
   def try_run(source, flags = '')
     probe(source, flags, :run)
+  end
+
+  def append_cflags(flags, werror: true)
+    Array(flags).each do |flag|
+      checking_for("whether #{flag} is accepted as CFLAGS") do
+        accepted = try_compile('int main(void) { return 0; }', werror ? "-Werror #{flag}" : flag)
+        $CFLAGS << " #{flag}" if accepted
+        accepted
+      end
+    end
+  end
+
+  def append_ldflags(flags, werror: false)
+    Array(flags).each do |flag|
+      checking_for("whether #{flag} is accepted as LDFLAGS") do
+        accepted = try_link('int main(void) { return 0; }', werror ? "-Werror #{flag}" : flag)
+        $LDFLAGS << " #{flag}" if accepted
+        accepted
+      end
+    end
+  end
+
+  def append_cppflags(flags, werror: true)
+    Array(flags).each do |flag|
+      checking_for("whether #{flag} is accepted as CPPFLAGS") do
+        accepted = try_compile('int main(void) { return 0; }', werror ? "-Werror #{flag}" : flag)
+        $CPPFLAGS << " #{flag}" if accepted
+        accepted
+      end
+    end
+  end
+
+  def have_const(constant, headers = nil, flags = '', &block)
+    constant, type = Array(constant)
+    checking_for(checking_message(constant, headers, flags)) do
+      assignment = type ? constant : "(int)(#{constant})"
+      found = try_compile("#{includes(headers)}\n#{type || 'int'} conftest_value = #{assignment};", flags, &block)
+      $defs << "-DHAVE_CONST_#{constant.tr_cpp}" if found
+      found
+    end
   end
 
   def have_header(header, headers = nil, flags = '')
@@ -97,7 +180,7 @@ module MakeMakefile
         runtime = File.join(ROOT, 'build/libnatalie.a')
         flags = "#{flags} #{runtime.shellescape} -lm"
       end
-      found = try_link(function_probe(name, headers), flags)
+      found = link_function(name, headers, flags)
       $defs << "-DHAVE_#{name.partition('(').first.upcase}" if found
       found
     end
@@ -105,9 +188,8 @@ module MakeMakefile
 
   def have_library(library, function = nil, headers = nil, flags = '')
     function = function.delete_suffix('()') if function
-    source = function ? function_probe(function, headers) : 'int main(void) { return 0; }'
     checking_for(function ? "#{function}() in -l#{library}" : "-l#{library}") do
-      found = try_link(source, "#{flags} -l#{library.shellescape}")
+      found = link_function(function, headers, "#{flags} -l#{library.shellescape}")
       $libs = "-l#{library.shellescape} #{$libs}" if found
       found
     end
@@ -161,7 +243,7 @@ module MakeMakefile
         "%.o: %.#{suffix}\n\t#{compiler} $(CPPFLAGS) $(INCFLAGS) -c $< -o $@\n"
       end
     puts 'creating Makefile'
-    File.write('Makefile', <<~MAKE)
+    makefile = <<~MAKE
       CC = #{CC}
       CXX = #{ENV.fetch('CXX', 'c++')}
       AR = #{ENV.fetch('AR', 'ar')}
@@ -173,6 +255,7 @@ module MakeMakefile
       LOCAL_LIBS = #{$LOCAL_LIBS}
       LIBS = #{$LDFLAGS} #{$libs}
       LIBPATH = #{library_paths.shelljoin}
+      srcdir = #{source_dir}
       VPATH = #{[source_dir, *$VPATH].join(File::PATH_SEPARATOR)}
       TARGET = #{name}
       TARGET_NAME = #{name.tr('-', '_')}
@@ -185,19 +268,62 @@ module MakeMakefile
       \trm -f $(OBJS) natalie-extension.a natalie-extension.info
 
       #{rules.join("\n")}
+      #{install_file_rules(source_dir)}
     MAKE
+    if block_given?
+      lines = makefile.lines
+      yield lines
+      makefile = lines.join
+    end
+    File.write('Makefile', makefile)
     true
   end
 
   private
 
-  def config_option(on, off, default)
+  def install_file_rules(source_dir)
+    return '' if $INSTALLFILES.empty?
+
+    target = '$(sitelibdir)$(target_prefix)'
+    files =
+      $INSTALLFILES.flat_map do |pattern, directory, prefix|
+        base = pattern.start_with?('./') ? '.' : source_dir
+        directory =
+          directory.sub(/\A\$\((?:rubylibdir|sitelibdir|vendorlibdir|rubyarchdir|sitearchdir|vendorarchdir)\)/i) do
+            target
+          end
+        Dir
+          .glob(pattern.delete_prefix('./'), base:)
+          .filter_map do |file|
+            source = File.join(base, file)
+            next unless File.file?(source)
+
+            subdir = File.dirname(file)
+            subdir = subdir.delete_prefix("#{prefix}/") if prefix
+            subdir = '.' if subdir == prefix
+            destination = subdir == '.' ? directory : File.join(directory, subdir)
+            "\tmkdir -p \"#{destination}\"\n\tcp #{source.shellescape} \"#{destination}/\""
+          end
+      end
+    <<~MAKE
+      .PHONY: natalie-install-files
+      natalie-extension: natalie-install-files
+      natalie-install-files:
+      #{files.join("\n")}
+    MAKE
+  end
+
+  def cpp_include(headers)
+    Array(headers).map { |header| "#include <#{header}>\n" }.join
+  end
+
+  def config_option(on, off)
     ARGV.reverse_each do |arg|
       return false if arg == off
       return true if arg == on
       return arg.delete_prefix("#{on}=") if arg.start_with?("#{on}=")
     end
-    default
+    yield
   end
 
   def config_paths(value)
@@ -205,15 +331,22 @@ module MakeMakefile
   end
 
   def includes(headers)
-    ['ruby.h', *Array(headers)].map { |header| "#include <#{header}>" }.join("\n")
+    cpp_include(['ruby.h', *Array(headers)])
   end
 
-  def function_probe(name, headers)
+  def link_function(name, headers, flags)
+    return try_link('int main(void) { return 0; }', flags) unless name
+
+    try_link(function_probe(name, headers), flags) ||
+      (!name.end_with?(')') && try_link(function_probe(name, headers, declare: true), flags))
+  end
+
+  def function_probe(name, headers, declare: false)
     return "#{includes(headers)}\nint main(void) { #{name}; return 0; }" if name.end_with?(')')
 
     <<~C
       #{includes(headers)}
-      #{headers ? '' : "extern void #{name}(void);"}
+      #{declare ? "extern void #{name}(void);" : ''}
       int main(void) {
         void (*volatile probe)(void) = (void (*)(void))#{name};
         return probe == 0;
@@ -231,8 +364,9 @@ module MakeMakefile
       output = File.join(dir, 'conftest')
       File.write(input, source)
       command = [*Shellwords.split(CC), *Shellwords.split([$CPPFLAGS, $CFLAGS, $INCFLAGS].join(' ')), *$defs]
-      if mode == :compile
-        command.concat(['-c', input, *Shellwords.split(flags)])
+      case mode
+      when :compile, :preprocess
+        command.concat([mode == :compile ? '-c' : '-E', input, *Shellwords.split(flags)])
       else
         command.concat([input, *library_paths, *Shellwords.split([flags, $LDFLAGS, $LOCAL_LIBS, $libs].join(' '))])
       end
@@ -250,12 +384,15 @@ $CFLAGS = "-fPIC #{ENV['CFLAGS']}"
 $CXXFLAGS = "-fPIC #{ENV['CXXFLAGS']}"
 $CPPFLAGS = ENV.fetch('CPPFLAGS', '')
 $LDFLAGS = ENV.fetch('LDFLAGS', '')
-$INCFLAGS = "-I. -I#{MakeMakefile::HEADERS.shellescape}"
+$INCFLAGS = "-I. -I#{MakeMakefile::HEADERS.shellescape} -I#{MakeMakefile::ROOT.shellescape}/build/onigmo/include"
 $LOCAL_LIBS = ''
 $libs = ''
 $LIBPATH = []
+$LIBEXT = MakeMakefile::CONFIG.fetch('LIBEXT')
+$INSTALLFILES = []
 $VPATH = []
 $defs = []
+$arg_config = []
 
 include MakeMakefile
 $DLDFLAGS = with_config('dldflags', ENV.fetch('DLDFLAGS', MakeMakefile::CONFIG['DLDFLAGS'])).dup

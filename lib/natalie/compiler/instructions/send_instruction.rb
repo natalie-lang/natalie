@@ -88,7 +88,7 @@ module Natalie
         end
         setter = @message.to_s.match?(/\w=$|\[\]=$/)
         if @forward_args || @args_array_on_stack
-          array = @forward_args ? 4 : transform.pop
+          array = @args_array_on_stack ? transform.pop : 4
           receiver = transform.pop
           block = @with_block ? transform.pop : 4
           transform.push_checked_call(

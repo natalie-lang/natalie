@@ -661,15 +661,19 @@ fn hash_digest(env: crate::env::EnvRef, handle: Gc<HashObject>, slot: crate::Rec
 
 pub(crate) enum HashTraversal {
     Each,
+    EachKey,
+    EachValue,
     DeleteIf,
     KeepIf,
 }
 
 fn iterate_method(env: crate::env::EnvRef, block: crate::Block<'_>, handle: Gc<HashObject>, traversal: HashTraversal) -> RubyResult<Value> {
-    let (name, pair_as_array, delete_truthy) = match traversal {
-        HashTraversal::Each => (c"each", true, false),
-        HashTraversal::DeleteIf => (c"delete_if", false, true),
-        HashTraversal::KeepIf => (c"keep_if", false, false),
+    let name = match traversal {
+        HashTraversal::Each => c"each",
+        HashTraversal::EachKey => c"each_key",
+        HashTraversal::EachValue => c"each_value",
+        HashTraversal::DeleteIf => c"delete_if",
+        HashTraversal::KeepIf => c"keep_if",
     };
     if block.is_null() {
         let owner = Value::from_bits(handle.as_ptr().cast::<c_void>() as u64);
@@ -678,16 +682,27 @@ fn iterate_method(env: crate::env::EnvRef, block: crate::Block<'_>, handle: Gc<H
 
     let result = (|| {
         let owner = Value::from_bits(handle.as_ptr().cast::<c_void>() as u64);
-        if !pair_as_array {
+        if matches!(traversal, HashTraversal::DeleteIf | HashTraversal::KeepIf) {
             crate::assert_not_frozen(env, owner)?;
         }
         if handle.len() != 0 {
             iterate(handle, |key, value| {
-                if pair_as_array {
-                    let pair = array_pair(key, value)?;
-                    block.run(&[pair])?;
-                } else if block.run(&[key, value])?.is_truthy() == delete_truthy {
-                    delete_key(env, owner, key)?;
+                match traversal {
+                    HashTraversal::Each => {
+                        block.run(&[array_pair(key, value)?])?;
+                    }
+                    HashTraversal::EachKey => {
+                        block.run(&[key])?;
+                    }
+                    HashTraversal::EachValue => {
+                        block.run(&[value])?;
+                    }
+                    HashTraversal::DeleteIf | HashTraversal::KeepIf => {
+                        let delete_truthy = matches!(traversal, HashTraversal::DeleteIf);
+                        if block.run(&[key, value])?.is_truthy() == delete_truthy {
+                            delete_key(env, owner, key)?;
+                        }
+                    }
                 }
                 Ok(())
             })?;
@@ -1436,6 +1451,8 @@ fn recursion_slot() -> crate::RecursionSlot {
 }
 
 crate::rust_method::rust_method!(nat_rust_hash_each, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::Each));
+crate::rust_method::rust_method!(nat_rust_hash_each_key, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::EachKey));
+crate::rust_method::rust_method!(nat_rust_hash_each_value, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::EachValue));
 crate::rust_method::rust_method!(nat_rust_hash_delete_if, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::DeleteIf));
 crate::rust_method::rust_method!(nat_rust_hash_keep_if, |env, h, _, _, b| traverse_method(env, h, b, HashTraversal::KeepIf));
 crate::rust_method::rust_method!(nat_rust_hash_hash, |env, h, _, _, _| {

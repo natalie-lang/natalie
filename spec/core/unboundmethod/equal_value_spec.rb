@@ -160,15 +160,13 @@ describe "UnboundMethod#==" do
   end
 
   it "considers methods through visibility change equal" do
-    NATFIXME 'considers methods through visibility change equal', exception: NameError, message: 'undefined method \'new\'' do
-      c = Class.new do
-        class << self
-          private :new
-        end
+    c = Class.new do
+      class << self
+        private :new
       end
-
-      c.method(:new).should == Class.instance_method(:new).bind(c)
     end
+
+    c.method(:new).should == Class.instance_method(:new).bind(c)
   end
 
   it "considers methods through aliasing and visibility change equal" do

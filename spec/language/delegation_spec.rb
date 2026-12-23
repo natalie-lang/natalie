@@ -38,7 +38,6 @@ describe "delegation with def(...)" do
   end
 
   it "delegates with additional arguments" do
-    NATFIXME 'delegates with additional arguments', <<~'SOURCE', message: 'transform_forwarding_arguments_node'
     a = Class.new(DelegationSpecs::Target)
     a.class_eval(<<-RUBY)
       def delegate(...)
@@ -46,7 +45,6 @@ describe "delegation with def(...)" do
       end
     RUBY
     a.new.delegate(1, b: 2).should == [[:first, :second, 1], {b: 2}, nil]
-    SOURCE
   end
 
   it "parses as open endless Range when brackets are omitted" do

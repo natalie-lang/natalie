@@ -63,6 +63,7 @@ extern "C" {
     static OnigEncodingWindows_1254: OnigEncodingType;
     static OnigEncodingWindows_1257: OnigEncodingType;
     static OnigEncodingBIG5: OnigEncodingType;
+    static OnigEncodingGB18030: OnigEncodingType;
     fn onigenc_get_prev_char_head(encoding: Onig, start: *const u8, s: *const u8, end: *const u8) -> *const u8;
 }
 
@@ -82,7 +83,7 @@ pub(crate) const CODE_TO_MBC_MAXLEN: usize = 7;
 
 // Natalie encoding numbers (encodings.hpp) and the Onigmo encoding each uses.
 // Encodings missing here use ASCII.
-fn table() -> [(usize, Onig); 31] {
+fn table() -> [(usize, Onig); 32] {
     [
         (2, &raw const OnigEncodingASCII),
         (27, &raw const OnigEncodingISO_8859_1),
@@ -115,6 +116,7 @@ fn table() -> [(usize, Onig); 31] {
         (47, &raw const OnigEncodingWindows_1253),
         (48, &raw const OnigEncodingWindows_1254),
         (51, &raw const OnigEncodingWindows_1257),
+        (58, gb18030()),
     ]
 }
 
@@ -124,6 +126,10 @@ pub(crate) fn ascii() -> Onig {
 
 pub(crate) fn big5() -> Onig {
     &raw const OnigEncodingBIG5
+}
+
+pub(crate) fn gb18030() -> Onig {
+    &raw const OnigEncodingGB18030
 }
 
 /// The Onigmo encoding for a Natalie encoding number.

@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
@@ -40,6 +41,25 @@ mco_coro *nat_fiber_coroutine_create(void (*entry)(void *), void *user_data, siz
 // minicoro passes the coroutine to the entry; this reads back its user data.
 void *nat_fiber_coroutine_user_data(void *coroutine) {
     return ((mco_coro *)coroutine)->user_data;
+}
+
+void *nat_fiber_coroutine_stack_bottom(mco_coro *coroutine) {
+    return coroutine->stack_base;
+}
+
+void *nat_rust_machine_stack_bottom(void);
+
+int ruby_stack_check(void) {
+#ifdef NAT_FIBER_ASAN
+    const size_t reserve = 128 * 1024;
+#else
+    const size_t reserve = 16 * 1024;
+#endif
+    // The supported machine stacks grow down. The frame address stays on
+    // the machine stack even when ASan moves local variables to a fake stack.
+    uintptr_t bottom = (uintptr_t)nat_rust_machine_stack_bottom();
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+    return bottom && (here <= bottom || here - bottom < reserve);
 }
 
 // Each coroutine has a context of its own. A null coroutine denotes the

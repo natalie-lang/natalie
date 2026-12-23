@@ -65,6 +65,15 @@ def default_match?(args, expected, defaults)
   expected == [path, spec.name, [entry], nil]
 end
 
+def missing_natalie_extension?(stub)
+  return false if stub.default_gem? || stub.extensions.empty?
+
+  # Some extconf scripts build a shared library for FFI without a .natext file.
+  return false if File.file?(stub.gem_build_complete_path)
+
+  Dir.glob(File.join(stub.extension_dir, '**', '*.natext')).empty?
+end
+
 def resolve_gem(operation, name, lock_count, *arguments)
   result = nil
   default_spec = Gem.find_default_spec(name) if operation == 'require'
@@ -73,11 +82,8 @@ def resolve_gem(operation, name, lock_count, *arguments)
 
   stubs =
     Gem::Specification.stubs.reject do |stub|
-      stub.platform != Gem::Platform::RUBY ||
-        (
-          !stub.default_gem? && !stub.extensions.empty? &&
-            Dir.glob(File.join(stub.extension_dir, '**', '*.natext')).empty?
-        ) || (locked.key?(stub.name) && stub.version.to_s != locked[stub.name])
+      stub.platform != Gem::Platform::RUBY || missing_natalie_extension?(stub) ||
+        (locked.key?(stub.name) && stub.version.to_s != locked[stub.name])
     end
 
   # Load the gemspecs for the feature and its possible dependencies. Installed

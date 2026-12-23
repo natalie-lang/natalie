@@ -37,6 +37,21 @@ describe 'IO#gets' do
   end
 end
 
+describe 'File line iteration' do
+  it 'preserves long lines and separators that cross read boundaries' do
+    name = tmp('long_lines')
+    first = 'a' * 1023 + "\u00e9" + 'b' * 1500
+    File.write(name, "#{first}\nlast")
+    File.readlines(name).should == ["#{first}\n", 'last']
+
+    prefix = 'c' * 1023
+    File.write(name, "#{prefix}::last")
+    File.foreach(name, '::').to_a.should == ["#{prefix}::", 'last']
+  ensure
+    rm_r name
+  end
+end
+
 describe 'IO#ungetbyte' do
   before :each do
     @name = tmp('io_ungetbyte')

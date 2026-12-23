@@ -70,24 +70,43 @@ pub(crate) unsafe fn nat_rust_drop_backtrace(data: *mut BacktraceData) {
 }
 
 fn caller_frames(env: crate::env::EnvRef, args: &crate::rust_method::MethodArgs, locations: bool) -> crate::RubyResult<Value> {
+    let data = crate::env::capture_frames(env)?;
+    let Some(window) = read_caller_window(env, args, data.frames.len())? else { return Ok(Value::NIL) };
+    data.render(window, locations)
+}
+
+fn read_caller_window(
+    env: crate::env::EnvRef,
+    args: &crate::rust_method::MethodArgs,
+    frame_count: usize,
+) -> RubyResult<Option<CallerWindow>> {
     let start = if args.len() > 0 { args.get(0) } else { Value::from_fixnum(1) };
     let length = if args.len() > 1 { args.get(1) } else { Value::NIL };
-    let data = crate::env::capture_frames(env)?;
-    let arguments = read_caller_arguments(env, start, length, data.frames.len().saturating_sub(1))?;
+    let arguments = read_caller_arguments(env, start, length, frame_count.saturating_sub(1))?;
     if !arguments.range {
         if arguments.start < 0 {
-            return negative_caller_argument(env, arguments.start, false);
+            negative_caller_argument(env, arguments.start, false)?;
         }
         if arguments.end < 0 {
-            return negative_caller_argument(env, arguments.end, true);
+            negative_caller_argument(env, arguments.end, true)?;
         }
     }
-    let Some(window) = caller_window(data.frames.len(), arguments) else { return Ok(Value::NIL) };
-    data.render(window, locations)
+    Ok(caller_window(frame_count, arguments))
 }
 
 crate::rust_method::rust_method!(nat_rust_kernel_caller, |env, _, args, _, _| caller_frames(env, &args, false));
 crate::rust_method::rust_method!(nat_rust_kernel_caller_locations, |env, _, args, _, _| caller_frames(env, &args, true));
+crate::rust_method::rust_method!(nat_rust_thread_each_caller_location, |env, _, args, _, block| {
+    let data = crate::env::capture_frames(env)?;
+    let Some(window) = read_caller_window(env, &args, data.frames.len())? else { return Ok(Value::NIL) };
+    for frame in data.frames.iter().skip(window.start).take(window.count) {
+        if block.is_null() {
+            return crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"no block given")]);
+        }
+        block.run(&[frame.render(true)?])?;
+    }
+    Ok(Value::NIL)
+});
 
 fn negative_caller_argument(env: crate::env::EnvRef, value: i64, length: bool) -> RubyResult<Value> {
     use crate::errors::{raise, Part};

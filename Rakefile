@@ -564,7 +564,7 @@ DEFAULT_GEMS = {
     ),
 }.merge(
   {
-    'net-http' => %w[net/http net/http.rb],
+    'net-http' => %w[net/http net/http.rb net/https.rb],
     'net-protocol' => %w[net/protocol.rb],
     'English' => %w[English.rb],
     'delegate' => %w[delegate.rb],
@@ -711,6 +711,8 @@ file 'build/runtime.rs.o' => %w[
        src/array_storage.rs
        src/backtrace.rs
        src/block.rs
+       src/bootstrap.rs
+       src/finalizer.rs
        src/byte_buffer.rs
        src/bsearch.rs
        src/c_extension.rs
@@ -721,6 +723,8 @@ file 'build/runtime.rs.o' => %w[
        src/dir_object.rs
        src/encoding.rs
        src/encoding/cjk_tables.rs
+       src/encoding/gb18030.rs
+       src/encoding/gb18030_tables.rs
        src/encoding/multibyte.rs
        src/encoding/single_byte.rs
        src/encoding/transcode.rs
@@ -776,6 +780,7 @@ file 'build/runtime.rs.o' => %w[
        src/thread/queue.rs
        src/thread/backtrace/location_object.rs
        src/value.rs
+       src/weak_map.rs
        .build
        Rakefile
        build/generated/bindings.rs

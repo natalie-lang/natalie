@@ -405,6 +405,7 @@ extern "C" {
     fn nat_fiber_coroutine_user_data(coroutine: *mut c_void) -> *mut c_void;
     fn nat_fiber_switch(from: *mut c_void, to: *mut c_void, terminated: bool);
     fn nat_fiber_context(coroutine: *mut c_void) -> *mut c_void;
+    fn nat_fiber_coroutine_stack_bottom(coroutine: *mut c_void) -> *mut c_void;
     fn nat_fiber_scan_context(visitor: *mut c_void, context: *const c_void, fake_stack: *mut c_void);
     fn nat_rust_gc_unlock();
     fn nat_rust_thread_current_exception() -> *mut c_void;
@@ -586,6 +587,18 @@ fn fiber_field<T>(fiber: *mut c_void, read: impl FnOnce(&FiberData) -> T) -> T {
     read(unsafe { &*fiber_fields(fiber) })
 }
 
+#[no_mangle]
+extern "C" fn nat_rust_machine_stack_bottom() -> *mut c_void {
+    let fiber = crate::thread_object::current_fiber();
+    if !fiber.is_null() {
+        let coroutine = fiber_field(fiber, |fields| fields.coroutine);
+        if !coroutine.is_null() {
+            return unsafe { nat_fiber_coroutine_stack_bottom(coroutine) };
+        }
+    }
+    crate::thread_object::machine_stack_bottom()
+}
+
 // Changes a Fiber's fields, with the same rules as `fiber_field`.
 fn update_fiber<R>(fiber: *mut c_void, change: impl FnOnce(&mut FiberData) -> R) -> R {
     change(unsafe { &mut *fiber_fields(fiber) })
@@ -742,6 +755,7 @@ pub(crate) fn root_exit_exception(env: crate::env::EnvRef, exit: crate::RubyExit
         crate::throw_catch_exception::ThrowData::Jump { value, is_return, .. } => {
             crate::exception_object::local_jump_error(env, value, is_return)
         }
+        crate::throw_catch_exception::ThrowData::Fatal { exception } => return exception.to_bits(),
         _ => crate::errors::raise(env, c"LocalJumpError", &[crate::errors::Part::Text(b"unexpected return")]),
     };
     match error {

@@ -5,6 +5,14 @@ require 'tmpdir'
 
 TMPDIR = Dir.tmpdir
 
+describe '-W' do
+  it 'sets the warning level before executing the script' do
+    ruby_exe('p $VERBOSE', options: '-W0').should == "nil\n"
+    ruby_exe('p $VERBOSE', options: '-W1').should == "false\n"
+    ruby_exe('p $VERBOSE', options: '-W2').should == "true\n"
+  end
+end
+
 describe '-d' do
   specify '-d {p1,p2,p3,p4}' do
     %w[p1 p2 p3 p4].each do |pass|

@@ -9,7 +9,10 @@ use crate::{
     value::{call_optional_conversion, coerce_value, conversion_error, ConversionError, ValueConversion},
     ArrayObject, RubyResult, Value,
 };
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 use core::ffi::{c_char, c_int, c_void};
 use core::sync::atomic::{AtomicI64, Ordering};
 
@@ -32,6 +35,8 @@ extern "C" {
         directory: *const c_char,
         redirects: *const SpawnRedirect,
         count: usize,
+        files: *const SpawnFileAction,
+        file_count: usize,
     ) -> c_int;
 }
 
@@ -225,6 +230,41 @@ struct SpawnRedirect {
     destination: c_int,
 }
 
+struct SpawnFile {
+    path: Vec<u8>,
+    descriptors: Vec<c_int>,
+    flags: c_int,
+    permissions: u32,
+}
+
+#[repr(C)]
+struct SpawnFileAction {
+    path: *const c_char,
+    descriptors: *const c_int,
+    count: usize,
+    flags: c_int,
+    permissions: u32,
+}
+
+impl SpawnFile {
+    fn action(&self) -> SpawnFileAction {
+        SpawnFileAction {
+            path: self.path.as_ptr().cast(),
+            descriptors: self.descriptors.as_ptr(),
+            count: self.descriptors.len(),
+            flags: self.flags,
+            permissions: self.permissions,
+        }
+    }
+}
+
+#[derive(Default)]
+struct SpawnOptions {
+    redirects: Vec<SpawnRedirect>,
+    files: Vec<SpawnFile>,
+    directory: Option<(Value, Vec<u8>)>,
+}
+
 fn spawn_hash(env: crate::env::EnvRef, value: Value) -> RubyResult<Option<Value>> {
     use crate::object::{type_of, ARRAY, HASH, STRING};
 
@@ -269,32 +309,69 @@ fn spawn_descriptor(env: crate::env::EnvRef, value: Value, retained_ios: &Gc<Arr
     Ok(Some(descriptor))
 }
 
-fn spawn_options(
-    env: crate::env::EnvRef,
-    options: Value,
-    retained_ios: &Gc<ArrayObject>,
-) -> RubyResult<(Vec<SpawnRedirect>, Option<(Value, Vec<u8>)>)> {
+fn spawn_path(env: crate::env::EnvRef, path: Value) -> RubyResult<(Value, Vec<u8>)> {
+    let path = crate::dir_object::path_argument(env, path)?;
+    let mut bytes = string_bytes(path);
+    if bytes.contains(&0) {
+        argument_error(env, b"string contains null byte")?;
+    }
+    bytes.push(0);
+    Ok((path, bytes))
+}
+
+fn spawn_options(env: crate::env::EnvRef, options: Value, retained_ios: &Gc<ArrayObject>) -> RubyResult<SpawnOptions> {
     let mut redirects = BTreeMap::new();
-    let mut directory = None;
-    let mut add = |key, source| {
+    let mut destinations = BTreeSet::new();
+    let mut result = SpawnOptions::default();
+    let mut descriptor = |key| {
         let Some(destination) = spawn_descriptor(env, key, retained_ios)? else {
-            return argument_error(env, b"unsupported spawn option or descriptor");
+            argument_error(env, b"unsupported spawn option or descriptor")?;
+            return Ok(0);
         };
-        if redirects.insert(destination, source).is_some() {
+        if !destinations.insert(destination) {
             argument_error(env, b"file descriptor specified twice")?;
         }
-        Ok(())
+        Ok(destination)
     };
     crate::hash_object::each_entry(env, options, |key, value| {
         if SymbolRef::from_value(key).is_some_and(|symbol| symbol.name() == b"chdir") {
-            let path = crate::top_level_constant(env, c"File")?;
-            let path = send_with_arguments(env, path, c"path", &[value])?;
-            let mut bytes = string_bytes(path);
-            if bytes.contains(&0) {
-                return argument_error(env, b"string contains null byte");
+            result.directory = Some(spawn_path(env, value)?);
+            return Ok(());
+        }
+        let mut descriptors = Vec::new();
+        if let Some(group) = Gc::<ArrayObject>::from_value(key) {
+            let mut member = 0;
+            while let Some(destination) = group.get(member) {
+                descriptors.push(descriptor(destination)?);
+                member = member.wrapping_add(1);
             }
-            bytes.push(0);
-            directory = Some((path, bytes));
+        } else {
+            descriptors.push(descriptor(key)?);
+        }
+        let file = if let Some(tuple) = Gc::<ArrayObject>::from_value(value) {
+            let path = tuple.get(0).unwrap_or(Value::NIL);
+            if SymbolRef::from_value(path).is_some_and(|symbol| symbol.name() == b"child") {
+                return argument_error(env, b"unsupported spawn option or redirection");
+            }
+            let mut open = crate::ioutil::empty_options();
+            crate::ioutil::parse_open_options(env, tuple.get(1).unwrap_or(Value::NIL), Value::NIL, &mut open)?;
+            let permissions = match tuple.get(2).filter(|value| !value.is_nil()) {
+                Some(value) => crate::integer_methods::integer_to_i64(env, value)? as u32,
+                None => 0o644,
+            };
+            Some((path, open.flags & !crate::ioutil::CLOSE_ON_EXEC, permissions))
+        } else if crate::object::is_string(value) {
+            let flags =
+                if descriptors.iter().all(|&fd| fd == 1 || fd == 2) { 1 | crate::ioutil::CREATE | crate::ioutil::TRUNCATE } else { 0 };
+            Some((value, flags, 0o644))
+        } else {
+            None
+        };
+        if let Some((path, flags, permissions)) = file {
+            let (_, path) = spawn_path(env, path)?;
+            if !descriptors.is_empty() {
+                result.files.push(SpawnFile { path, descriptors, flags, permissions });
+            }
             return Ok(());
         }
         let source = if SymbolRef::from_value(value).is_some_and(|symbol| symbol.name() == b"close") {
@@ -304,18 +381,13 @@ fn spawn_options(
         } else {
             return argument_error(env, b"unsupported spawn option or redirection");
         };
-        if let Some(group) = Gc::<ArrayObject>::from_value(key) {
-            let mut member = 0;
-            while let Some(destination) = group.get(member) {
-                add(destination, source)?;
-                member = member.wrapping_add(1);
-            }
-        } else {
-            add(key, source)?;
+        for destination in descriptors {
+            redirects.insert(destination, source);
         }
         Ok(())
     })?;
-    Ok((redirects.into_iter().map(|(destination, source)| SpawnRedirect { source, destination }).collect(), directory))
+    result.redirects = redirects.into_iter().map(|(destination, source)| SpawnRedirect { source, destination }).collect();
+    Ok(result)
 }
 
 pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArgs) -> RubyResult<Value> {
@@ -339,11 +411,11 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
     if count <= first {
         argument_error(env, b"wrong number of arguments (given 0, expected 1+)")?;
     }
-    let ((redirects, directory), retained_ios) = if let Some(hash) = options {
+    let (options, retained_ios) = if let Some(hash) = options {
         let (retained_ios, root) = Gc::<ArrayObject>::create(0)?;
         (spawn_options(env, hash, &retained_ios)?, root)
     } else {
-        ((Vec::new(), None), Value::NIL)
+        (SpawnOptions::default(), Value::NIL)
     };
 
     let command = if count == first.wrapping_add(1) {
@@ -362,18 +434,31 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
     };
     let argv = command.words.pointers()?;
     let envp = environment_list.as_ref().map(StringList::pointers).transpose()?;
+    let files: Vec<_> = options.files.iter().map(SpawnFile::action).collect();
     let mut pid: c_int = 0;
     let result = {
         // Even with an explicit envp, posix_spawnp may consult PATH to find the executable.
         let _lock = crate::gc::GcLock::new();
         let envp = envp.as_ref().map_or_else(|| unsafe { environ }, |pointers| pointers.as_ptr());
-        let directory = directory.as_ref().map_or(core::ptr::null(), |(_, bytes)| bytes.as_ptr().cast());
-        unsafe { nat_spawnp(&mut pid, command.executable(), argv.as_ptr(), envp, directory, redirects.as_ptr(), redirects.len()) }
+        let directory = options.directory.as_ref().map_or(core::ptr::null(), |(_, bytes)| bytes.as_ptr().cast());
+        unsafe {
+            nat_spawnp(
+                &mut pid,
+                command.executable(),
+                argv.as_ptr(),
+                envp,
+                directory,
+                options.redirects.as_ptr(),
+                options.redirects.len(),
+                files.as_ptr(),
+                files.len(),
+            )
+        }
     };
     // A to_io conversion may have returned an IO held only by this array.
     core::hint::black_box(retained_ios);
     if result != 0 {
-        if let Some((path, bytes)) = directory {
+        if let Some((path, bytes)) = options.directory {
             if unsafe { nat_spawn_directory_errno(bytes.as_ptr().cast()) } == result {
                 return crate::file_object::raise_errno(env, Some(path), i64::from(result));
             }

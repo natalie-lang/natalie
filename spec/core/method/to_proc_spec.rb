@@ -56,9 +56,7 @@ describe "Method#to_proc" do
   end
 
   it "returns a proc whose binding has the same receiver as the method" do
-    NATFIXME 'returns a proc whose binding has the same receiver as the method', exception: NoMethodError, message: 'undefined method \'receiver\'' do
-      @meth.receiver.should == @meth.to_proc.binding.receiver
-    end
+    @meth.receiver.should == @meth.to_proc.binding.receiver
   end
 
   # #5926

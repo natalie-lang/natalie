@@ -1039,14 +1039,17 @@ fn redundant_hash_item(env: crate::env::EnvRef, array: &Gc<ArrayObject>, item: V
     array_compare_equal(env, array, &other, slot, true)
 }
 
-// The separator for Array#join: the argument, else `$,`, else "".
 fn join_separator(env: crate::env::EnvRef, separator: Value) -> RubyResult<Value> {
-    let separator = if separator.is_nil() { crate::read_global(env, c"$,")? } else { separator };
     if separator.is_nil() {
         const US_ASCII: usize = 2;
         return crate::string_object::string_from_slice(b"", crate::encoding::nat_rust_encoding_object(US_ASCII));
     }
     crate::value::coerce_value(env, separator, crate::value::ValueConversion::String)
+}
+
+pub(crate) fn join_values(env: crate::env::EnvRef, array: Value, separator: Value) -> RubyResult<Value> {
+    let handle = array_of(env, array)?;
+    join(env, &handle, separator, recursion_slot())
 }
 
 // An element of Array#join as a String, or an Array to join recursively
@@ -1948,8 +1951,9 @@ crate::rust_method::rust_method!(nat_rust_array_inspect_method, |env, array, _, 
     array_inspect(env, &handle, recursion_slot())
 });
 crate::rust_method::rust_method!(nat_rust_array_join_method, |env, array, args, _, _| {
-    let handle = array_of(env, array)?;
-    join(env, &handle, optional_argument(&args), recursion_slot())
+    let separator = optional_argument(&args);
+    let separator = if separator.is_nil() { crate::read_global(env, c"$,")? } else { separator };
+    join_values(env, array, separator)
 });
 crate::rust_method::rust_method!(nat_rust_array_hash_method, |env, array, _, _, _| {
     let handle = array_of(env, array)?;
@@ -2024,7 +2028,7 @@ fn copy_portion(env: crate::env::EnvRef, array: Value, count: u64, portion: u8) 
     Ok(result.value())
 }
 
-fn take_at(env: crate::env::EnvRef, array: Value, index: i64) -> RubyResult<Value> {
+pub(crate) fn take_at(env: crate::env::EnvRef, array: Value, index: i64) -> RubyResult<Value> {
     let frozen = crate::object::value_is_frozen(array);
     match array_of(env, array)?.take_at(index, frozen) {
         Ok(value) => Ok(value),
@@ -2505,6 +2509,13 @@ fn extract_slice(env: crate::env::EnvRef, array: Value, start: i64, end: i64, en
         }
     })?;
     Ok(result.value())
+}
+
+pub(crate) fn extension_subseq(env: crate::env::EnvRef, array: Value, start: i64, length: i64) -> RubyResult<Value> {
+    if start < 0 || length < 0 {
+        return Ok(Value::NIL);
+    }
+    extract_slice(env, array, start, length, 0, false)
 }
 
 fn slice_sequence(env: crate::env::EnvRef, array: Value, sequence: Value) -> RubyResult<Value> {

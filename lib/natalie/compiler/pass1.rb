@@ -6,6 +6,7 @@ require_relative './parameter_list'
 require_relative './base_pass'
 require_relative './const_prepper'
 require_relative './multiple_assignment'
+require_relative './transformers/case_pattern'
 require_relative './transformers/match_required_node'
 
 module Natalie
@@ -71,7 +72,7 @@ module Natalie
         when :program_node
           warnings + transform_program_node(@ast, used: used).flatten
         when :statements_node
-          with_locals([]) { warnings + transform_statements_node(@ast, used: used).flatten }
+          with_locals([]) { warnings + transform_file_statements(@ast, used:).flatten }
         else
           raise 'unexpected AST input'
         end
@@ -122,7 +123,19 @@ module Natalie
             ConstSetInstruction.new(:DATA, strict: false),
           ]
         end
-        with_locals(node.locals) { data_loc + transform_statements_node(node.statements, used: used).flatten }
+        with_locals(node.locals) { data_loc + transform_file_statements(node.statements, used:).flatten }
+      end
+
+      def transform_file_statements(node, used:)
+        pre_execution =
+          node&.body&.filter_map do |statement|
+            transform_statements_node(statement.statements, used: false) if statement.type == :pre_execution_node
+          end
+        [*pre_execution, transform_statements_node(node, used:)]
+      end
+
+      def transform_pre_execution_node(_node, used:)
+        used ? [PushNilInstruction.new] : []
       end
 
       def transform_expression(node, used:, **kwargs)
@@ -496,47 +509,30 @@ module Natalie
         instructions
       end
 
-      def transform_call_args(args, with_block:, instructions: [])
-        if args.size == 1 && args.first.type == :forwarding_arguments_node && !with_block
-          instructions.unshift(PushBlockInstruction.new)
-          with_block = true
+      def transform_call_args(args, instructions:)
+        if @capture_forwarding && args.last&.type == :forwarding_arguments_node
+          location = args.last.location
+          positional = Prism::LocalVariableReadNode.new(nil, nil, location, 0, :'forward:args', 0)
+          keywords = Prism::LocalVariableReadNode.new(nil, nil, location, 0, :'forward:keywords', 0)
+          splat = Prism::SplatNode.new(nil, nil, location, 0, nil, positional)
+          keyword_splat = Prism::AssocSplatNode.new(nil, nil, location, 0, keywords, nil)
+          keyword_hash = Prism::KeywordHashNode.new(nil, nil, location, 0, [keyword_splat])
+          args = [*args[0...-1], splat, keyword_hash]
         end
-
-        if args.any? { |a| a.type == :splat_node }
+        forward_args = args.last&.type == :forwarding_arguments_node
+        args = args[0...-1] if forward_args
+        args_array = forward_args ? args.any? : args.any? { |arg| arg.type == :splat_node }
+        if args_array
           instructions << transform_array_elements_with_splat(args)
-          return(
-            {
-              with_block_pass: !!with_block,
-              args_array_on_stack: true,
-              has_keyword_hash: args.last&.type == :keyword_hash_node,
-            }
-          )
+        elsif !forward_args
+          args.each { |arg| instructions << transform_expression(arg, used: true) }
         end
-
-        # special ... syntax
-        if args.size == 1 && args.first.type == :forwarding_arguments_node
-          return(
-            {
-              instructions: instructions,
-              with_block_pass: !!with_block,
-              args_array_on_stack: false,
-              has_keyword_hash: false,
-              forward_args: true,
-            }
-          )
-        end
-
-        args.each { |arg| instructions << transform_expression(arg, used: true) }
-
-        has_keyword_hash = args.last&.type == :keyword_hash_node
-
-        instructions << PushArgcInstruction.new(args.size)
 
         {
-          instructions: instructions,
-          with_block_pass: !!with_block,
-          args_array_on_stack: false,
-          has_keyword_hash: has_keyword_hash,
+          argc: (args.size unless args_array || forward_args),
+          args_array_on_stack: args_array,
+          has_keyword_hash: args.last&.type == :keyword_hash_node,
+          forward_args: forward_args,
         }
       end
 
@@ -584,8 +580,8 @@ module Natalie
         end
 
         # foo(...) block handling
-        if args.size == 1 && args.first.type == :forwarding_arguments_node && !with_block
-          instructions << PushBlockInstruction.new
+        if args.last&.type == :forwarding_arguments_node && !with_block
+          instructions << forwarding_block
           with_block = true
         end
 
@@ -622,23 +618,23 @@ module Natalie
           instructions << ElseInstruction.new(:if)
         end
 
-        call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
-        with_block ||= call_args.fetch(:with_block_pass)
+        call_args = transform_call_args(args, instructions:)
 
         if late_block
           count =
-            if call_args[:forward_args]
-              1 # receiver
-            elsif call_args.fetch(:args_array_on_stack)
+            if call_args.fetch(:args_array_on_stack)
               2 # receiver and argument array
+            elsif call_args[:forward_args]
+              1 # receiver
             else
-              args.size + 2 # receiver, arguments, and static argc
+              args.size + 1 # receiver and arguments
             end
           instructions << SnapshotInstruction.new(count)
           instructions << transform_expression(node.block, used: true)
           count.times { instructions << MoveRelInstruction.new(count) }
         end
 
+        instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
         instructions << SendInstruction.new(
           message,
           args_array_on_stack: call_args.fetch(:args_array_on_stack),
@@ -835,6 +831,60 @@ module Natalie
 
         instructions << EndInstruction.new(:if) if node.safe_navigation?
 
+        instructions << PopInstruction.new unless used
+        instructions
+      end
+
+      def pattern_temporary
+        @case_pattern_temporary = (@case_pattern_temporary || 0) + 1
+        :"case_pattern:#{@case_pattern_temporary}"
+      end
+
+      def transform_case_match_node(node, used:)
+        temporary = -> { pattern_temporary }
+        subject = temporary.call
+        deconstructed = temporary.call
+        instructions = [
+          *transform_expression(node.predicate, used: true),
+          VariableSetInstruction.new(subject, local_only: true),
+          PushNilInstruction.new,
+          VariableSetInstruction.new(deconstructed, local_only: true),
+        ]
+
+        node.conditions.each do |clause|
+          guard = clause.pattern if clause.pattern.is_a?(Prism::IfNode) || clause.pattern.is_a?(Prism::UnlessNode)
+          pattern = guard ? guard.statements.body.first : clause.pattern
+          raise_missing = !node.else_clause && node.conditions.size == 1 && pattern.is_a?(Prism::HashPatternNode)
+          matcher = Transformers::CasePattern.new(pattern.location, temporary:, raise_missing:)
+          predicate = matcher.match(pattern, matcher.read(subject), deconstructed:)
+          instructions << transform_expression(predicate, used: true)
+          if guard
+            instructions << IfInstruction.new
+            instructions << transform_expression(guard.predicate, used: true)
+            instructions << NotInstruction.new if guard.is_a?(Prism::UnlessNode)
+            instructions << ElseInstruction.new(:if)
+            instructions << PushFalseInstruction.new
+            instructions << EndInstruction.new(:if)
+          end
+          instructions << IfInstruction.new
+          instructions << (
+            clause.statements ? transform_statements_node(clause.statements, used: true) : PushNilInstruction.new
+          )
+          instructions << ElseInstruction.new(:if)
+        end
+
+        instructions << if node.else_clause
+          transform_expression(node.else_clause, used: true)
+        else
+          location = node.location
+          matcher = Transformers::CasePattern.new(location, temporary:)
+          klass = Prism::ConstantPathNode.new(nil, nil, location, 0, nil, :NoMatchingPatternError, nil, location)
+          message = Prism.call_node(receiver: matcher.read(subject), name: :inspect, location:)
+          expression = Prism.call_node(receiver: nil, name: :raise, location:, arguments: [klass, message])
+          transform_expression(expression, used: true)
+        end
+
+        instructions << [EndInstruction.new(:if)] * node.conditions.length
         instructions << PopInstruction.new unless used
         instructions
       end
@@ -1242,15 +1292,55 @@ module Natalie
             line: node.location.start_line,
             parameters: parameters,
           ),
-          transform_defn_args(node.parameters, used: true),
-          with_locals(node.locals) do
-            with_def_parameters(node.parameters) { transform_body([node.body], used: true, location: node.location) }
+          with_captured_forwarding(node) do |parameters|
+            [
+              transform_defn_args(parameters, used: true),
+              with_locals(node.locals) do
+                with_def_parameters(node.parameters) do
+                  transform_body([node.body], used: true, location: node.location)
+                end
+              end,
+            ]
           end,
           EndInstruction.new(:define_method),
         ]
 
         instructions << PushSymbolInstruction.new(node.name) if used
         instructions
+      end
+
+      def with_captured_forwarding(node)
+        previous = @capture_forwarding
+        parameters = node.parameters
+        forwarding = parameters&.keyword_rest
+        @capture_forwarding = forwarding.is_a?(Prism::ForwardingParameterNode) && forwards_from_block?(node.body)
+        if @capture_forwarding
+          # A block can outlive the method's argument frame, so bind the
+          # forwarded arguments as lexical locals before creating the block.
+          location = forwarding.location
+          parameters =
+            parameters.copy(
+              rest: Prism::RestParameterNode.new(nil, nil, location, 0, :'forward:args', nil, location),
+              keyword_rest:
+                Prism::KeywordRestParameterNode.new(nil, nil, location, 0, :'forward:keywords', nil, location),
+              block: Prism::BlockParameterNode.new(nil, nil, location, 0, :'forward:block', nil, location),
+            )
+        end
+        yield parameters
+      ensure
+        @capture_forwarding = previous
+      end
+
+      def forwards_from_block?(node, in_block = false)
+        return false if node.nil? || node.is_a?(Prism::DefNode)
+        return in_block if node.is_a?(Prism::ForwardingArgumentsNode) || node.is_a?(Prism::ForwardingSuperNode)
+
+        in_block ||= %i[block_node lambda_node for_node].include?(node.type)
+        node.compact_child_nodes.any? { |child| forwards_from_block?(child, in_block) }
+      end
+
+      def forwarding_block
+        @capture_forwarding ? VariableGetInstruction.new(:'forward:block') : PushBlockInstruction.new
       end
 
       def transform_defined_node(node, used:)
@@ -1441,7 +1531,7 @@ module Natalie
         instructions = []
 
         # special ... syntax
-        if node.is_a?(Prism::ParametersNode) && node.requireds.empty? &&
+        if node.is_a?(Prism::ParametersNode) && node.requireds.empty? && node.optionals.empty? &&
              node.keyword_rest.is_a?(Prism::ForwardingParameterNode)
           # nothing to do
           return []
@@ -1563,17 +1653,19 @@ module Natalie
 
         instructions << PushSelfInstruction.new
         if (args = zsuper_arguments(node.location))
-          call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
+          call_args = transform_call_args(args, instructions:)
+          instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
           instructions << SuperInstruction.new(
             args_array_on_stack: call_args.fetch(:args_array_on_stack),
             with_block: with_block,
             literal_block: literal_block,
             has_keyword_hash: call_args.fetch(:has_keyword_hash),
+            forward_args: (:remaining if call_args[:forward_args]),
           )
         else
           instructions << SuperInstruction.new(
-            forward_args: true,
-            args_array_on_stack: true,
+            forward_args: :all,
+            args_array_on_stack: false,
             with_block:,
             literal_block:,
           )
@@ -1592,8 +1684,8 @@ module Natalie
 
       # A bare `super` passes the current values of the method's parameters.
       # Returns the arguments that do that, or nil to forward the original
-      # arguments (outside a method, in a define_method body, for destructured
-      # parameters, or `...`).
+      # arguments (outside a method, in a define_method body, or for
+      # destructured parameters).
       def zsuper_arguments(location)
         parameters = @def_parameters_stack&.last
         return nil if parameters.nil? || parameters == :forward
@@ -1625,7 +1717,7 @@ module Natalie
           name = parameters.keyword_rest.name
           keywords << Prism::AssocSplatNode.new(nil, nil, location, 0, name && read.(name), nil)
         when Prism::ForwardingParameterNode
-          return nil
+          args << Prism::ForwardingArgumentsNode.new(nil, nil, location, 0)
         end
         args << Prism::KeywordHashNode.new(nil, nil, location, 0, keywords) if keywords.any?
         args
@@ -2281,12 +2373,15 @@ module Natalie
 
         depth_was = @depth
         file_was = @file
+        capture_forwarding_was = @capture_forwarding
         @file = loaded_file
         loaded_file.instructions = :generating # Stop at cycles in the require graph.
         @depth = 0
+        @capture_forwarding = nil
         loaded_file.instructions = transform_expression(loaded_file.ast, used: true)
         @depth = depth_was
         @file = file_was
+        @capture_forwarding = capture_forwarding_was
       end
 
       def transform_local_variable_and_write_node(node, used:)
@@ -2369,38 +2464,36 @@ module Natalie
         instructions
       end
 
-      def transform_match_predicate_node(node, used:)
+      def transform_pattern_match(node, used:, required:)
+        subject = pattern_temporary
+        matcher =
+          Transformers::CasePattern.new(node.location, temporary: -> { pattern_temporary }, raise_missing: required)
+        value = matcher.read(subject)
+        expression = matcher.match(node.pattern, value)
+        if required
+          location = node.location
+          klass = Prism::ConstantPathNode.new(nil, nil, location, 0, nil, :NoMatchingPatternError, nil, location)
+          message = Prism.call_node(receiver: value, name: :inspect, location:)
+          error = Prism.call_node(receiver: nil, name: :raise, location:, arguments: [klass, message])
+          expression = Prism.or_node(location:, left: expression, right: error)
+        end
         instructions = [
-          TryInstruction.new,
-          *transform_match_required_node(node, used: false),
-          PushTrueInstruction.new,
-          CatchInstruction.new,
-          PushObjectClassInstruction.new,
-          ConstFindInstruction.new(:NoMatchingPatternError, strict: true),
-          CreateArrayInstruction.new(count: 1),
-          MatchExceptionInstruction.new,
-          IfInstruction.new,
-          PushFalseInstruction.new,
-          ElseInstruction.new(:if),
-          PushSelfInstruction.new,
-          PushArgcInstruction.new(0),
-          SendInstruction.new(
-            :raise,
-            args_array_on_stack: false,
-            receiver_is_self: true,
-            with_block: false,
-            has_keyword_hash: false,
-            file: @file.path,
-            line: node.location.start_line,
-          ),
-          EndInstruction.new(:if),
-          EndInstruction.new(:try),
+          *transform_expression(node.value, used: true),
+          VariableSetInstruction.new(subject, local_only: true),
+          *transform_expression(expression, used: used && !required),
         ]
-        instructions << PopInstruction.new unless used
+        instructions << PushNilInstruction.new if required && used
+        instructions << [NotInstruction.new, NotInstruction.new] if !required && used
         instructions
       end
 
+      def transform_match_predicate_node(node, used:)
+        transform_pattern_match(node, used:, required: false)
+      end
+
       def transform_match_required_node(node, used:)
+        return transform_pattern_match(node, used:, required: true) if node.pattern.is_a?(Prism::HashPatternNode)
+
         match_required_node_compiler = Transformers::MatchRequiredNode.new
         code_str = match_required_node_compiler.call(node)
         locals = @locals_stack.last
@@ -2871,16 +2964,21 @@ module Natalie
           instructions << transform_expression(node.block, used: true)
         end
 
+        args = node.arguments&.arguments || []
+        if @capture_forwarding && args.last&.type == :forwarding_arguments_node && !with_block
+          instructions << forwarding_block
+          with_block = true
+        end
         instructions << PushSelfInstruction.new
 
-        args = node.arguments&.arguments || []
-        call_args = transform_call_args(args, with_block: with_block, instructions: instructions)
+        call_args = transform_call_args(args, instructions:)
+        instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
         instructions << SuperInstruction.new(
           args_array_on_stack: call_args.fetch(:args_array_on_stack),
           with_block: with_block,
           literal_block: literal_block,
           has_keyword_hash: call_args.fetch(:has_keyword_hash),
-          forward_args: call_args.fetch(:forward_args, false),
+          forward_args: (:remaining if call_args[:forward_args]),
         )
 
         instructions << PopInstruction.new unless used

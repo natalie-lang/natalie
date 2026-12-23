@@ -335,20 +335,18 @@ describe "The for expression" do
   end
 
   it "can be nested with forward arguments" do
-    NATFIXME 'can be nested with forward arguments', exception: SpecFailedException do
-      def bar(*args)
-        args
-      end
-
-      def foo(...)
-        for a in [1]
-          r = bar(...)
-        end
-        r
-      end
-
-      foo(2, 3).should == [2, 3]
+    def bar(*args)
+      args
     end
+
+    def foo(...)
+      for a in [1]
+        r = bar(...)
+      end
+      r
+    end
+
+    foo(2, 3).should == [2, 3]
   end
 
   it "does not try to access variables outside the method" do

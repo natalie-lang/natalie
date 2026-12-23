@@ -364,6 +364,7 @@ const TYPE_POINTER: i64 = 8;
 const TYPE_SIZE_T: i64 = 9;
 const TYPE_INT64: i64 = 10;
 const TYPE_STRING: i64 = 11;
+const TYPE_INT8: i64 = 14;
 
 struct Function {
     prepared: Prepared,
@@ -598,6 +599,7 @@ fn function_call(env: Env, _: Value, args: CallArgs) -> RubyResult<Value> {
             let signed = result as i64;
             natalie_runtime::ext::box_integer_magnitude(signed.unsigned_abs(), signed < 0)
         }
+        TYPE_INT8 => Ok(Value::from_fixnum(result as i8 as i64)),
         4 | 12 => Ok(Value::from_fixnum(result as u32 as i32 as i64)),
         _ => Ok(Value::from_fixnum(result as u32 as i64)),
     }

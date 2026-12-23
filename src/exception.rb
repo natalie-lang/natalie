@@ -190,3 +190,17 @@ end
 
 class SystemStackError < Exception
 end
+
+class NoMatchingPatternKeyError < NoMatchingPatternError
+  attr_reader :matchee, :key
+
+  def initialize(message = nil, matchee: nil, key: nil)
+    @matchee = matchee
+    @key = key
+    super(message)
+  end
+
+  def self.__missing_key__(matchee, key)
+    new("#{matchee.inspect}: key not found: #{key.inspect}", matchee: matchee, key: key)
+  end
+end

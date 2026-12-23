@@ -3,17 +3,42 @@ require 'tempfile'
 
 module Natalie
   module GemPatches
-    SOURCE = 'https://raw.githubusercontent.com/natalie-lang/gem-patches/master'.freeze
+    SOURCE = 'https://raw.githubusercontent.com/natalie-lang/gem-patches/refs/heads/master'.freeze
     INDEX_LOCK = Mutex.new
+
+    module Installer
+      def extract_files
+        super
+        GemPatches.apply(spec, gem_dir) if spec.platform == Gem::Platform::RUBY
+      end
+    end
 
     def self.apply(spec, gem_dir)
       return if spec.version.prerelease?
 
       patches = index.dig(spec.name, 'patches')
-      entry = patches&.find { |patch| Gem::Requirement.new(patch.fetch('versions')).satisfied_by?(spec.version) }
-      return unless entry
+      return unless patches
 
-      filename = entry.fetch('file')
+      engine = Gem::Version.new(RUBY_ENGINE_VERSION)
+      eligible =
+        patches.select do |patch|
+          !patch.key?('natalie') || Gem::Requirement.new(patch.fetch('natalie')).satisfied_by?(engine)
+        end
+      matches = eligible.select { |patch| Gem::Requirement.new(patch.fetch('versions')).satisfied_by?(spec.version) }
+      tentative = matches.empty?
+      if tentative
+        matches =
+          eligible
+            .select do |patch|
+              patch.key?('possible_versions') &&
+                Gem::Requirement.new(patch.fetch('possible_versions')).satisfied_by?(spec.version)
+            end
+            .uniq { |patch| patch.fetch('file') }
+      end
+      return if matches.empty?
+      raise Gem::InstallError, "Multiple patches for #{spec.full_name} on Natalie #{engine}" if matches.size > 1
+
+      filename = matches.first.fetch('file')
       unless filename.is_a?(String) && filename.match?(/\A[\w-][\w.-]*\.patch\z/)
         raise Gem::InstallError, "Invalid Natalie patch filename for #{spec.full_name}: #{filename.inspect}"
       end
@@ -25,9 +50,14 @@ module Natalie
         end
 
         args = ['patch', '-u', '-f', '-F', '0', '-p1', '-i', patch.path]
-        unless system(*args, '--dry-run', '-s', chdir: gem_dir) && system(*args, chdir: gem_dir)
+        unless system(*args, '--dry-run', '-s', chdir: gem_dir)
+          if tentative
+            warn "Patch #{filename} did not apply to #{spec.full_name}, continuing without it"
+            return
+          end
           raise Gem::InstallError, "Could not patch #{spec.full_name}"
         end
+        raise Gem::InstallError, "Could not patch #{spec.full_name}" unless system(*args, chdir: gem_dir)
       end
     end
 

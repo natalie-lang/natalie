@@ -4,6 +4,7 @@
 // makes. A multibyte codepoint packs its bytes big-endian into one integer.
 
 use super::cjk_tables::{BIG5, JIS0208, JIS0212};
+use super::gb18030;
 
 // Keep these numbers in sync with Encoding in encodings.hpp.
 const SHIFT_JIS: usize = 8;
@@ -87,6 +88,7 @@ fn big5_trail(value: i64) -> bool {
 
 pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
     match encoding {
+        gb18030::ENCODING => gb18030::valid_codepoint(codepoint),
         SHIFT_JIS => {
             if sjis_single(codepoint) {
                 return true;
@@ -115,6 +117,7 @@ pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
 
 pub(super) fn in_range(encoding: usize, codepoint: i64) -> bool {
     let highest = match encoding {
+        gb18030::ENCODING => 0xfe39fe39,
         SHIFT_JIS => 0xFD39,
         EUC_JP => 0x8FFEFE,
         _ => 0xFEFE,
@@ -123,6 +126,9 @@ pub(super) fn in_range(encoding: usize, codepoint: i64) -> bool {
 }
 
 pub(super) fn next_char(encoding: usize, bytes: &[u8], length: usize, index: &mut usize) -> (bool, usize) {
+    if encoding == gb18030::ENCODING {
+        return gb18030::next_char(bytes, length, index);
+    }
     let start = *index;
     if start >= length {
         return (true, 0);
@@ -224,6 +230,9 @@ fn euc_left_adjust(bytes: &[u8], end: usize, target: usize) -> usize {
 }
 
 pub(super) fn prev_char(encoding: usize, bytes: &[u8], index: &mut usize) -> (bool, usize) {
+    if encoding == gb18030::ENCODING {
+        return gb18030::prev_char(bytes, index);
+    }
     if *index == 0 {
         return (true, 0);
     }
@@ -473,7 +482,10 @@ pub(super) fn encode(encoding: usize, codepoint: i64, output: &mut [u8]) -> usiz
         put(output, size, value as u8);
         size = size.wrapping_add(1);
     };
-    if encoding == EUC_JP && codepoint > 0xFFFF {
+    if encoding == gb18030::ENCODING && codepoint > 0xFFFF {
+        push(codepoint >> 24);
+        push((codepoint >> 16) & 0xff);
+    } else if encoding == EUC_JP && codepoint > 0xFFFF {
         push(codepoint >> 16);
     }
     if codepoint > 0xFF {
@@ -489,6 +501,7 @@ pub(super) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
         1 => at(0),
         2 => at(0) << 8 | at(1),
         3 if encoding == EUC_JP => at(0) << 16 | at(1) << 8 | at(2),
+        4 if encoding == gb18030::ENCODING => at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3),
         _ => -1,
     }
 }
@@ -496,6 +509,7 @@ pub(super) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
 pub(super) fn expected_byte_count(encoding: usize, bytes: &[u8], index: usize) -> i32 {
     let first = byte(bytes, index) as i64;
     match encoding {
+        gb18030::ENCODING => gb18030::expected_byte_count(bytes, index),
         SHIFT_JIS => {
             if sjis_lead(first) {
                 2
@@ -526,6 +540,7 @@ pub(super) fn to_unicode(encoding: usize, codepoint: i64) -> i64 {
         SHIFT_JIS => sjis_to_unicode(codepoint),
         EUC_JP => euc_to_unicode(codepoint),
         BIG5_ENCODING => big5_to_unicode(codepoint),
+        gb18030::ENCODING => gb18030::to_unicode(codepoint),
         _ => -1,
     }
 }
@@ -535,6 +550,7 @@ pub(super) fn from_unicode(encoding: usize, codepoint: i64) -> i64 {
         SHIFT_JIS => sjis_from_unicode(codepoint),
         EUC_JP => euc_from_unicode(codepoint),
         BIG5_ENCODING => big5_from_unicode(codepoint),
+        gb18030::ENCODING => gb18030::from_unicode(codepoint),
         _ => -1,
     }
 }

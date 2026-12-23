@@ -178,6 +178,18 @@ describe 'FFI' do
     TestStubs.test_uint(3).should == 3
   end
 
+  it 'accepts fixed-width names for signed 8-bit and unsigned 32-bit values' do
+    library =
+      Module.new do
+        extend FFI::Library
+        ffi_lib STUB_LIBRARY_PATH
+        attach_function :test_int8, [:int8], :int8_t
+        attach_function :test_uint32, [:uint32_t], :uint32
+      end
+    library.test_int8(-128).should == -128
+    library.test_uint32(2**32 - 1).should == 2**32 - 1
+  end
+
   it 'can pass and return unsigned long' do
     TestStubs.test_ulong(3).should == 3
   end

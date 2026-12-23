@@ -9,10 +9,89 @@ end
 def gc_probe_collected? = rust_call!('nat_test_gc_probe_collected')
 
 describe 'GC' do
+  it 'reports live heap slots through a hash or a statistic name' do
+    stats = { existing: true }
+    GC.stat(stats).should equal(stats)
+    stats[:existing].should == true
+    stats[:heap_live_slots].should > 0
+    GC.stat(:heap_live_slots).should > 0
+    GC.stat[:heap_live_slots].should > 0
+    -> { GC.stat(:no_such_statistic) }.should raise_error(ArgumentError, 'unknown key: no_such_statistic')
+    -> { GC.stat(nil) }.should raise_error(TypeError, 'non-hash or symbol given')
+  end
+
   def create_object
     gc_probe_collected?
     rust_call!('nat_test_gc_probe', GCProbe)
     nil
+  end
+
+  def register_finalizer(callback)
+    target = Object.new
+    ObjectSpace.define_finalizer(target, callback)
+    target.object_id
+  end
+
+  it 'defers finalizers until outside a critical section and tolerates nested collection' do
+    lock = Mutex.new
+    events = []
+    callback =
+      proc do |id|
+        lock.synchronize do
+          GC.start
+          events << id
+        end
+      end
+    id =
+      lock.synchronize do
+        # A finished fiber keeps the raw target pointer off the collecting stack.
+        object_id = Fiber.new { register_finalizer(callback) }.resume
+        GC.start
+        events.should == []
+        object_id
+      end
+    GC.start
+    GC.start
+    events.should == [id]
+  end
+
+  def copy_finalizers(callback)
+    source = Object.new
+    ObjectSpace.define_finalizer(source, callback)
+    duplicate = source.dup
+    clone = source.clone
+    ObjectSpace.undefine_finalizer(source)
+    [duplicate.object_id, clone.object_id]
+  end
+
+  it 'copies finalizers to independent registrations with the new object IDs' do
+    events = []
+    callback = proc { |id| events << id }
+    ids = Fiber.new { copy_finalizers(callback) }.resume
+    GC.start
+    events.sort.should == ids.sort
+  end
+
+  def register_callbacks(events)
+    target = Object.new
+    ObjectSpace.define_finalizer(target, record_collection(events, :first))
+    ObjectSpace.define_finalizer(target, record_collection(events, :second))
+    nil
+  end
+
+  def record_collection(events, tag)
+    proc do
+      GC.start
+      events << tag
+    end
+  end
+
+  it 'retains pending callbacks across worker and nested collections' do
+    events = []
+    Fiber.new { register_callbacks(events) }.resume
+    Thread.new { GC.start }.join
+    GC.start
+    events.should == %i[first second]
   end
 
   describe '.start' do

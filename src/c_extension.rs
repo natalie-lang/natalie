@@ -1,5 +1,5 @@
 // Bridge from Ruby's checked calling convention to C-extension callbacks.
-use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ffi::{c_char, c_int, c_long, c_void, CStr};
 
 use crate::{env::EnvRef, errors::Part, Status, Value};
 
@@ -81,7 +81,7 @@ unsafe extern "C" fn nat_c_extension_define_method(
     payload: &mut u64,
 ) -> Status {
     let outcome = (|| {
-        if !(-1..=7).contains(&arity) {
+        if !(-1..=8).contains(&arity) {
             return crate::errors::raise(env, c"ArgumentError", &[Part::Text(b"unsupported C extension method arity")]);
         }
         let owner = if singleton { crate::object::singleton_class(env, owner)? } else { owner };
@@ -172,16 +172,30 @@ unsafe extern "C" fn nat_cext_block_call(
     payload: &mut u64,
 ) -> Status {
     let values = if count == 0 { &[] } else { unsafe { core::slice::from_raw_parts(values, count) } };
-    let result = (|| {
-        let args = crate::args::Args::push_values(values, keywords)?;
-        let block = if function.is_null() {
-            crate::env::method_block(env)
-        } else {
-            let closure = crate::block::closure_env(&[Value::from_fixnum(function as usize as i64), data]);
-            Some(unsafe { crate::block::checked_block(receiver, closure, call_extension_block, -1, core::ptr::null()) })
-        };
-        crate::value::forward_send(env, receiver, crate::symbol_object::SymbolRef::expect(method), &args, block, false)
-    })();
+    let args = match crate::args::Args::push_values(values, keywords) {
+        Ok(args) => args,
+        Err(error) => return crate::write_value_outcome(Err(error), payload),
+    };
+    let method = crate::symbol_object::SymbolRef::expect(method);
+    if function.is_null() {
+        let block = crate::env::method_block(env);
+        return crate::write_value_outcome(crate::value::forward_send(env, receiver, method, &args, block, false), payload);
+    }
+    let closure = crate::block::closure_env(&[Value::from_fixnum(function as usize as i64), data]);
+    let block = Some(unsafe { crate::block::checked_block(receiver, closure, call_extension_block, -1, core::ptr::null()) });
+    crate::block::with_break_target(block, payload, |payload| {
+        crate::write_value_outcome(crate::value::forward_send(env, receiver, method, &args, block, false), payload)
+    })
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_iter_break(env: EnvRef, value: Value, payload: &mut u64) -> Status {
+    let target = crate::env::current_block(env).map_or(0, crate::block::break_target);
+    let result = if target == 0 {
+        crate::exception_object::local_jump_error(env, value, false)
+    } else {
+        Err(crate::throw_catch_exception::jump(target, value, false))
+    };
     crate::write_value_outcome(result, payload)
 }
 
@@ -202,6 +216,11 @@ unsafe extern "C" fn nat_cext_check_funcall(
 #[no_mangle]
 unsafe extern "C" fn nat_c_extension_intern(name: *const c_char, payload: &mut u64) -> Status {
     crate::write_value_outcome(crate::value::intern_method_name(unsafe { CStr::from_ptr(name) }), payload)
+}
+
+#[no_mangle]
+extern "C" fn rb_id2name(id: Value) -> *const c_char {
+    crate::symbol_object::SymbolRef::from_value(id).map_or(core::ptr::null(), |symbol| symbol.name().as_ptr().cast())
 }
 
 pub(crate) fn allocate(env: EnvRef, klass: Value, hook: *const c_void) -> crate::RubyResult<Value> {
@@ -234,6 +253,22 @@ extern "C" fn nat_c_extension_wrap_data(env: EnvRef, klass: Value, data: *mut c_
 #[no_mangle]
 extern "C" fn nat_c_extension_data(value: Value) -> *mut c_void {
     crate::void_p_object::traced_native_data(value)
+}
+
+type VmExitCallback = unsafe extern "C" fn(*mut c_void);
+static VM_EXIT_CALLBACKS: crate::gc::GcCell<alloc::vec::Vec<VmExitCallback>> = crate::gc::GcCell::new(alloc::vec::Vec::new());
+
+#[no_mangle]
+extern "C" fn ruby_vm_at_exit(callback: VmExitCallback) {
+    VM_EXIT_CALLBACKS.with(|callbacks| callbacks.push(callback));
+}
+
+pub(crate) fn run_vm_exit_callbacks() {
+    // Natalie has one VM. Give callbacks a stable opaque identity after Ruby shutdown.
+    static VM: u8 = 0;
+    while let Some(callback) = VM_EXIT_CALLBACKS.with(|callbacks| callbacks.pop()) {
+        unsafe { callback(core::ptr::addr_of!(VM).cast_mut().cast()) };
+    }
 }
 
 static ROOTS: crate::gc::GcCell<alloc::vec::Vec<*const Value>> = crate::gc::GcCell::new(alloc::vec::Vec::new());
@@ -389,6 +424,29 @@ extern "C" fn nat_c_dispatch_class(value: Value) -> Value {
 }
 
 #[no_mangle]
+unsafe extern "C" fn nat_cext_obj_call_init(env: EnvRef, object: Value, argc: usize, argv: *const Value, payload: &mut u64) -> Status {
+    let values = if argc == 0 { &[] } else { unsafe { core::slice::from_raw_parts(argv, argc) } };
+    let outcome = (|| {
+        let args = crate::args::Args::push_values(values, false)?;
+        let name = crate::value::intern_method_name(c"initialize")?;
+        crate::value::forward_send(env, object, crate::symbol_object::SymbolRef::expect(name), &args, crate::env::current_block(env), false)
+    })();
+    crate::write_value_outcome(outcome, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_range_endpoints(range: Value, first: &mut Value, last: &mut Value, exclusive: &mut bool) -> bool {
+    if let Some((begin, end, excludes_end)) = crate::range_object::range_endpoints(range) {
+        *first = begin;
+        *last = end;
+        *exclusive = excludes_end;
+        true
+    } else {
+        false
+    }
+}
+
+#[no_mangle]
 unsafe extern "C" fn nat_cext_class_new_instance(
     env: EnvRef,
     klass: Value,
@@ -440,6 +498,16 @@ extern "C" fn nat_cext_string_reserve(value: Value, length: usize, payload: &mut
 #[no_mangle]
 extern "C" fn nat_cext_string_append(env: EnvRef, string: Value, suffix: Value, payload: &mut u64) -> Status {
     crate::write_value_outcome(crate::string_object::append_string(env, pointer(string), pointer(suffix)).map(|()| string), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_string_replace(env: EnvRef, string: Value, replacement: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::string_object::nat_rust_replace_string_contents(env, pointer(string), pointer(replacement)), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_throw(env: EnvRef, tag: Value, value: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::kernel_module::nat_rust_kernel_throw(env, tag, value), payload)
 }
 
 #[no_mangle]
@@ -596,6 +664,16 @@ extern "C" fn nat_cext_integer_negative(value: Value) -> bool {
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_big_to_string(env: EnvRef, value: Value, base: c_int, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::integer_methods::format_integer(env, value, base), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_fatal(exception: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(Err(crate::throw_catch_exception::fatal(exception)), payload)
+}
+
+#[no_mangle]
 extern "C" fn nat_cext_integer_negative_power_of_two(value: Value) -> bool {
     if let Some(number) = value.as_fixnum() {
         return number < 0 && number.unsigned_abs().is_power_of_two();
@@ -651,6 +729,11 @@ extern "C" fn nat_cext_hash(payload: &mut u64) -> Status {
 }
 
 #[no_mangle]
+extern "C" fn nat_cext_hash_copy(env: EnvRef, hash: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::hash_object::copy_hash(env, hash), payload)
+}
+
+#[no_mangle]
 extern "C" fn nat_cext_array_with_capacity(capacity: usize, payload: &mut u64) -> Status {
     use crate::{array_object::ArrayObject, object::Gc};
     crate::write_value_outcome(Gc::<ArrayObject>::create(capacity).map(|(_, value)| value), payload)
@@ -660,6 +743,32 @@ extern "C" fn nat_cext_array_with_capacity(capacity: usize, payload: &mut u64) -
 extern "C" fn nat_cext_array_push(array: Value, value: Value) {
     use crate::{array_object::ArrayObject, object::Gc};
     Gc::<ArrayObject>::from_value(array).unwrap_or_else(|| crate::abort()).push(value);
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_array_subseq(env: EnvRef, array: Value, start: c_long, length: c_long, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::array_object::extension_subseq(env, array, start as i64, length as i64), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_array_pop(env: EnvRef, array: Value, payload: &mut u64) -> Status {
+    let result = crate::assert_not_frozen(env, array).and_then(|()| crate::array_object::take_at(env, array, -1));
+    crate::write_value_outcome(result, payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_array_delete_at(env: EnvRef, array: Value, index: c_long, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::array_object::take_at(env, array, index as i64), payload)
+}
+
+#[no_mangle]
+extern "C" fn nat_cext_array_join(env: EnvRef, array: Value, separator: Value, payload: &mut u64) -> Status {
+    crate::write_value_outcome(crate::array_object::join_values(env, array, separator), payload)
+}
+
+#[no_mangle]
+extern "C" fn rb_obj_is_proc(value: Value) -> Value {
+    Value::from_bool(crate::proc_object::is_proc(value))
 }
 
 #[no_mangle]

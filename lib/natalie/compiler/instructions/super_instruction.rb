@@ -7,7 +7,7 @@ module Natalie
         args_array_on_stack:,
         with_block:,
         has_keyword_hash: false,
-        forward_args: false,
+        forward_args: nil,
         literal_block: false
       )
         @args_array_on_stack = args_array_on_stack
@@ -32,10 +32,10 @@ module Natalie
       end
 
       def generate_llvm(transform)
-        if @forward_args
-          array = 4
-        elsif @args_array_on_stack
+        if @args_array_on_stack
           array = transform.pop
+        elsif @forward_args
+          array = 4
         else
           argc = transform.pop
           args = transform.pop(argc)
@@ -44,7 +44,14 @@ module Natalie
         end
         receiver = transform.pop
         block = @with_block ? transform.pop : 4
-        keywords = @has_keyword_hash ? 1 : (@args_array_on_stack ? 2 : 0)
+        keywords =
+          if @forward_args == :remaining
+            3
+          elsif @has_keyword_hash
+            1
+          else
+            @args_array_on_stack ? 2 : 0
+          end
         transform.push_checked_call(
           'nat_llvm_super_checked',
           "ptr %env, i64 #{receiver}, i64 #{array}, ptr #{@forward_args ? transform.function_args : 'null'}, i64 #{block}, ptr #{transform.function_block}, i32 #{@with_block ? 1 : 0}, i32 #{keywords}, i32 #{@catches_break ? 1 : 0}",

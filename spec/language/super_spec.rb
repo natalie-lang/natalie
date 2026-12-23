@@ -134,24 +134,22 @@ describe "The super keyword" do
   end
 
   it "uses block argument given to method when used in a block" do
-    NATFIXME 'uses block argument given to method when used in a block', exception: LocalJumpError, message: 'no block given (yield)' do
-      c1 = Class.new do
-        def m
-          yield
-        end
+    c1 = Class.new do
+      def m
+        yield
       end
-      c2 = Class.new(c1) do
-        def m(v)
-          ary = []
-          1.times do
-            ary << super()
-          end
-          ary
-        end
-      end
-
-      c2.new.m(:dump) { :value }.should == [ :value ]
     end
+    c2 = Class.new(c1) do
+      def m(v)
+        ary = []
+        1.times do
+          ary << super()
+        end
+        ary
+      end
+    end
+
+    c2.new.m(:dump) { :value }.should == [ :value ]
   end
 
   it "calls the superclass method when in a block" do

@@ -5,6 +5,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+#define NAT_C_NORETURN [[noreturn]]
+extern "C" {
+#else
+#define NAT_C_NORETURN _Noreturn
+#endif
+
 typedef uint64_t NatCValue;
 typedef void (*NatCInitializer)(void);
 typedef NatCValue (*NatCProtected)(NatCValue);
@@ -23,8 +30,12 @@ uint32_t nat_c_extension_invoke(void *env, void *function, int arity, NatCValue 
 void *nat_c_extension_env(void);
 NatCValue nat_c_extension_outcome(uint32_t status, NatCValue payload);
 NatCValue nat_c_extension_protect(NatCProtected callback, NatCValue argument, int *state);
-_Noreturn void nat_c_extension_jump(int status, NatCValue payload);
+NAT_C_NORETURN void nat_c_extension_jump(int status, NatCValue payload);
 NatCValue nat_c_extension_error(void);
 void nat_c_extension_set_error(NatCValue payload);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

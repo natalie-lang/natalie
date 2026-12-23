@@ -27,6 +27,14 @@ unsigned int test_uint(unsigned int arg) {
     return arg;
 }
 
+uint32_t test_uint32(uint32_t arg) {
+    return arg;
+}
+
+int8_t test_int8(int8_t arg) {
+    return arg;
+}
+
 unsigned long test_ulong(unsigned long arg) {
     return arg;
 }

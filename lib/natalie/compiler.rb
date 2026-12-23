@@ -173,6 +173,7 @@ module Natalie
       prepare_gem_objects(files)
       files.each_value do |file_info|
         next if @context[:gem_objects]&.key?(file_info.path)
+        next if options[:precompile_gem] && !@context[:gem_object_keys].key?(file_info.path)
         context =
           @context.update(
             # Each required file gets its own top-level variables,

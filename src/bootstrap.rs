@@ -175,7 +175,7 @@ impl Boot {
         crate::global_env::install_write_hook(self.env, self.symbol(name)?, hook)
     }
 
-    fn checked_singleton_method(&self, target: Value, name: &CStr, function: crate::method::CheckedMethodFn) -> RubyResult<()> {
+    fn checked_method(&self, target: Value, name: &CStr, function: crate::method::CheckedMethodFn) -> RubyResult<()> {
         let name = self.symbol(name)?;
         let scope = crate::env::env_lexical_scope(self.env);
         unsafe {
@@ -195,13 +195,13 @@ impl Boot {
     }
 }
 
-/// BasicObject.new and BasicObject.allocate.
+/// Class#new and Class#allocate.
 ///
 /// # Safety
 ///
 /// `env`, `class`, the argument frame `args`, and `block` (if any) are live,
 /// as the method dispatcher supplies them.
-unsafe extern "C" fn basic_object_new(
+unsafe extern "C" fn class_new(
     env: crate::env::EnvRef,
     class: Value,
     args: *mut c_void,
@@ -215,7 +215,7 @@ unsafe extern "C" fn basic_object_new(
 ///
 /// `env` is live and `args` points to a live native argument frame, as the
 /// method dispatcher supplies them.
-unsafe extern "C" fn basic_object_allocate(
+unsafe extern "C" fn class_allocate(
     env: crate::env::EnvRef,
     class: Value,
     args: *mut c_void,
@@ -250,7 +250,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let basic_object = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
     crate::class_object::bootstrap_class(basic_object, class, OBJECT, c"BasicObject");
-    let basic_object_singleton = crate::class_object::create_class(class.to_bits() as *mut c_void)?;
+    let basic_object_singleton = crate::class_object::create_singleton_cell(class)?;
     crate::class_object::initialize_named_subclass(basic_object_singleton, class, c"#<Class:BasicObject>")?;
     crate::object::set_singleton_class(basic_object, basic_object_singleton);
     set_class_at(BuiltinClass::BasicObject, basic_object);
@@ -269,9 +269,10 @@ fn build(boot: &Boot) -> RubyResult<()> {
 
     let module = boot.named_class(object, object, c"Module", Some(MODULE))?;
     set_class_at(BuiltinClass::Module, module);
-    crate::module_object::set_chain_super(class.to_bits() as *mut c_void, module.to_bits() as *mut c_void);
+    crate::class_object::set_superclass(class, module);
     let module_singleton = boot.singleton(module)?;
     let class_singleton = crate::class_object::create_class(crate::object::value_class(module_singleton))?;
+    crate::class_object::set_singleton_flag(class_singleton, true);
     crate::class_object::initialize_named_subclass(class_singleton, module_singleton, c"#<Class:Class>")?;
     crate::object::set_singleton_class(class, class_singleton);
 
@@ -281,15 +282,17 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let comparable = boot.named_module(object, c"Comparable")?;
     boot.include(symbol, comparable)?;
     let enumerable = boot.named_module(object, c"Enumerable")?;
+    let object_space = boot.named_module(object, c"ObjectSpace")?;
+    let weak_map = boot.named_class(object_space, object, c"WeakMap", None)?;
+    boot.include(weak_map, enumerable)?;
     let enumerator = boot.named_class(object, object, c"Enumerator", Some(ENUMERATOR))?;
     set_class_at(
         BuiltinClass::ArithmeticSequence,
         boot.named_class(enumerator, enumerator, c"ArithmeticSequence", Some(ARITHMETIC_SEQUENCE))?,
     );
 
-    let basic_object_singleton = boot.singleton(basic_object)?;
-    boot.checked_singleton_method(basic_object_singleton, c"new", basic_object_new)?;
-    boot.checked_singleton_method(basic_object_singleton, c"allocate", basic_object_allocate)?;
+    boot.checked_method(class, c"new", class_new)?;
+    boot.checked_method(class, c"allocate", class_allocate)?;
 
     for (name, object_type, builtin) in
         [(c"NilClass", NIL, BuiltinClass::Nil), (c"TrueClass", TRUE, BuiltinClass::True), (c"FalseClass", FALSE, BuiltinClass::False)]

@@ -90,9 +90,7 @@ describe "Kernel#open" do
   ruby_version_is "4.0" do
     platform_is_not :windows do
       it "raises Errno::ENOENT when path starts with a pipe" do
-        NATFIXME 'raises Errno::ENOENT when path starts with a pipe', exception: SpecFailedException, message: 'but got: NotImplementedError' do
-          -> { open("|echo ok") { } }.should.raise(Errno::ENOENT)
-        end
+        -> { open("|echo ok") { } }.should.raise(Errno::ENOENT)
       end
     end
 
@@ -181,12 +179,10 @@ describe "Kernel#open" do
   end
 
   it "raises a TypeError if passed a non-String that does not respond to #to_open" do
-    NATFIXME 'raises a TypeError if passed a non-String that does not respond to #to_open', exception: SpecFailedException, message: 'but got: Errno::EBADF' do
-      obj = mock('non-fileish')
-      -> { open(obj) }.should.raise(TypeError)
-      -> { open(nil) }.should.raise(TypeError)
-      -> { open(7)   }.should.raise(TypeError)
-    end
+    obj = mock('non-fileish')
+    -> { open(obj) }.should.raise(TypeError)
+    -> { open(nil) }.should.raise(TypeError)
+    -> { open(7)   }.should.raise(TypeError)
   end
 
   it "accepts nil for mode and permission" do

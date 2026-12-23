@@ -224,15 +224,20 @@ module Natalie
         )
       end
 
-      def expand_required_feature(name, expr:, current_path:, import_macros: false)
-        path = find_feature(name, base: Dir.pwd, search: true)
+      def direct_require_path(name, base:)
+        path = find_feature(name, base:, search: true)
         if path&.start_with?(DefaultGems::LIB_DIR + File::SEPARATOR) && resolve_gems? &&
              !name.start_with?('.', File::SEPARATOR)
           # User load paths take precedence even when their suffix differs
           # from that of the shipped file.
           earlier_paths = load_path.take_while { |directory| directory != DefaultGems::LIB_DIR }
-          path = find_feature(name, base: Dir.pwd, search: true, paths: earlier_paths)
+          return find_feature(name, base:, search: true, paths: earlier_paths)
         end
+        path
+      end
+
+      def expand_required_feature(name, expr:, current_path:, import_macros: false)
+        path = direct_require_path(name, base: Dir.pwd)
         return load_file(path, require_once: true, location: location(expr), import_macros:) if path
         return load_bundle_setup(expr) if resolve_gems? && %w[bundler/setup bundler/setup.rb].include?(name)
         if @bundle_paths && !name.start_with?('.', File::SEPARATOR)
@@ -316,6 +321,10 @@ module Natalie
 
       def macro_require_relative(expr:, current_path:, **)
         args = expr.arguments&.arguments || []
+        unless compile_time_string?(args.first)
+          return drop_load_error('require_relative only supports static paths', location: expr.location)
+        end
+
         name = comptime_string(args.first, path: current_path)
         base = File.dirname(current_path)
         if (full_path = find_feature(name, base:, search: false))
@@ -332,6 +341,7 @@ module Natalie
         # A dynamic call can dispatch to a Ruby-defined #load.
         path = static_load_path(args.first, current_path:)
         return expr unless path
+
         full_path = find_full_path(path, base: Dir.pwd, search: true)
         return load_file(full_path, require_once: false, location: location(expr)) if full_path
         drop_load_error("cannot load such file -- #{path}", location: expr.location)
@@ -465,10 +475,17 @@ module Natalie
               .join
           )
         end
-        return unless expr&.type == :call_node && expr.name == :expand_path && !expr.block
-        return unless expr.receiver&.type == :constant_read_node && expr.receiver.name == :File
+        return unless expr&.type == :call_node && !expr.block
 
         arguments = expr.arguments&.arguments
+        if expr.name == :+ && current_dir_call?(expr.receiver) && arguments&.length == 1 &&
+             compile_time_string?(arguments.first)
+          return File.dirname(File.expand_path(current_path)) + string_node_to_string(arguments.first)
+        end
+
+        return unless expr.name == :expand_path
+        return unless expr.receiver&.type == :constant_read_node && expr.receiver.name == :File
+
         return unless arguments&.length == 2
 
         path, base = arguments
@@ -718,8 +735,13 @@ module Natalie
             when 'link'
               link_flags.concat(Shellwords.split(value))
             when 'require'
-              dependency =
-                EXTENSIONS_TO_TRY.lazy.filter_map { |ext| find_full_path(value + ext, base: base, search: true) }.first
+              dependency = direct_require_path(value, base:)
+              if !dependency && @bundle_paths && !value.start_with?('.', File::SEPARATOR)
+                dependency = find_feature(value, base:, search: true, paths: @bundle_paths)
+              end
+              if !dependency && (!@bundle_paths || DefaultGems.find_feature(value))
+                dependency = resolve_gem_feature(value)&.first
+              end
               unless dependency && (dependency.end_with?('.rb') || dependency.end_with?('.natext'))
                 raise CompileError, "#{path}:#{number}: cannot find extension dependency #{value.inspect}"
               end

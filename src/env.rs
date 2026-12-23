@@ -328,15 +328,19 @@ impl Drop for ExceptionScope {
     }
 }
 
-pub(crate) fn nat_rust_env_current_method(mut current: Option<EnvRef>) -> Option<crate::method::MethodRef> {
-    while let Some(env) = current {
-        let env = unsafe { &*nat_rust_env_references(env) };
-        if env.method.is_some() {
-            return env.method;
+pub(crate) fn current_method_environment(mut current: Option<EnvRef>) -> Option<EnvRef> {
+    while let Some(frame) = current {
+        let references = unsafe { &*nat_rust_env_references(frame) };
+        if references.method.is_some() {
+            return Some(frame);
         }
-        current = env.outer;
+        current = references.outer;
     }
     None
+}
+
+pub(crate) fn nat_rust_env_current_method(current: Option<EnvRef>) -> Option<crate::method::MethodRef> {
+    current_method_environment(current).and_then(|frame| unsafe { (*nat_rust_env_references(frame)).method })
 }
 
 pub(crate) fn nat_rust_env_nearest_block(mut current: Option<EnvRef>) -> Option<crate::block::BlockRef> {

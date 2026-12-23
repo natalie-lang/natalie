@@ -141,7 +141,7 @@ fn outcome(call: impl FnOnce(&mut u64) -> Status) -> RubyResult<Value> {
     crate::read_value_outcome(status, detail)
 }
 
-fn is_proc(value: Value) -> bool {
+pub(crate) fn is_proc(value: Value) -> bool {
     let value_type = crate::object::type_of(value);
     value_type == crate::object::PROC
 }

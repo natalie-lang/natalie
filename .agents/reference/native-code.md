@@ -81,6 +81,10 @@ requires no separate initializer. See `test/support/rust_extension/greeter.rs`.
   During initialization, `rb_require` loads declared dependencies at the call
   site with the same loaded-feature tracking as Ruby. See
   `test/support/c_extension/bridge.natext`.
+- For an installed gem, place a `natalie.requires` file alongside its
+  `extconf.rb` to declare the Ruby features loaded by the native extension.
+  Use one feature name per line. The gem installer copies the declarations
+  into the generated `.natext` file.
 - Rake patches the vendored JSON and StringScanner sources in staging
   directories and uses the same extension builder as `bin/gem install`.
   The builder runs upstream `extconf.rb` scripts and writes static archives

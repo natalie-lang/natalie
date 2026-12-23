@@ -833,14 +833,12 @@ describe "Marshal.dump" do
     end
 
     it "dumps without marshaling any attached finalizer" do
-      NATFIXME 'dumps without marshaling any attached finalizer', exception: NameError, message: 'uninitialized constant ObjectSpace' do
-        obj = Object.new
-        finalizer = Object.new
-        def finalizer.noop(_)
-        end
-        ObjectSpace.define_finalizer(obj, finalizer.method(:noop))
-        Marshal.load(Marshal.dump(obj)).class.should == Object
+      obj = Object.new
+      finalizer = Object.new
+      def finalizer.noop(_)
       end
+      ObjectSpace.define_finalizer(obj, finalizer.method(:noop))
+      Marshal.load(Marshal.dump(obj)).class.should == Object
     end
 
     it "uses object links for objects repeatedly dumped" do

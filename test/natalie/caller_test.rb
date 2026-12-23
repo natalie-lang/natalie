@@ -31,3 +31,19 @@ describe 'caller' do
       ["test/natalie/caller_test.rb:13:in 'get_caller'", "test/natalie/caller_test.rb:30:in 'block in block in <main>'"]
   end
 end
+
+describe 'Thread.each_caller_location' do
+  it 'yields the selected caller locations and returns nil' do
+    locations = []
+    result = Thread.each_caller_location(0, 2) { |location| locations << location }
+    result.should be_nil
+    locations.size.should == 2
+    locations.first.should be_kind_of(Thread::Backtrace::Location)
+    locations.first.path.should == __FILE__
+  end
+
+  it 'honors a break from the block' do
+    result = Thread.each_caller_location(0) { break :stopped }
+    result.should == :stopped
+  end
+end

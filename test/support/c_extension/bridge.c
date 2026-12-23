@@ -136,6 +136,23 @@ static VALUE unsigned_integer(VALUE self, VALUE value) {
     return ULL2NUM(NUM2ULL(value));
 }
 
+static VALUE checked_ushort(VALUE self, VALUE value) {
+    (void)self;
+    return UINT2NUM(NUM2USHORT(value));
+}
+
+static VALUE coerce_add(VALUE self, VALUE left, VALUE right) {
+    (void)self;
+    return rb_num_coerce_bin(left, right, '+');
+}
+
+static VALUE scan_args_with_rest(int argc, const VALUE *argv, VALUE self) {
+    (void)self;
+    VALUE required, optional, rest, trailing, keywords, block;
+    rb_scan_args(argc, argv, "11*1:&", &required, &optional, &rest, &trailing, &keywords, &block);
+    return rb_ary_new3(6, required, optional, rest, trailing, keywords, block);
+}
+
 static VALUE native_string_buffer(VALUE self) {
     (void)self;
     VALUE buffer = rb_str_buf_new(64);
@@ -177,6 +194,38 @@ static VALUE collect_yields(VALUE self, VALUE object) {
     return result;
 }
 
+static VALUE stop_after_first(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, data)) {
+    (void)data;
+    (void)argc;
+    (void)argv;
+    (void)blockarg;
+    rb_iter_break_value(yielded);
+}
+
+static VALUE first_yield(VALUE self, VALUE object) {
+    (void)self;
+    return rb_block_call(object, rb_intern("each"), 0, NULL, stop_after_first, Qnil);
+}
+
+static VALUE catch_callback(RB_BLOCK_CALL_FUNC_ARGLIST(yielded, callback)) {
+    (void)argc;
+    (void)argv;
+    (void)blockarg;
+    return rb_funcall(callback, rb_intern("call"), 1, yielded);
+}
+
+static VALUE catch_from_callback(VALUE self, VALUE callback) {
+    (void)self;
+    return rb_catch("native_tag", catch_callback, callback);
+}
+
+static VALUE array_stack(VALUE self, VALUE array, VALUE start, VALUE length) {
+    (void)self;
+    VALUE slice = rb_ary_subseq(array, NUM2LONG(start), NUM2LONG(length));
+    VALUE value = rb_ary_pop(array);
+    return rb_assoc_new(slice, value);
+}
+
 static VALUE pack_integer(VALUE self, VALUE value, VALUE flags) {
     (void)self;
     unsigned char bytes[2];
@@ -214,10 +263,16 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "blocking_wait", (void *)blocking_wait, 0);
     rb_define_singleton_method(owner, "convert_chunks", (void *)convert_chunks, 2);
     rb_define_singleton_method(owner, "unsigned_integer", (void *)unsigned_integer, 1);
+    rb_define_singleton_method(owner, "checked_ushort", (void *)checked_ushort, 1);
+    rb_define_singleton_method(owner, "coerce_add", (void *)coerce_add, 2);
+    rb_define_singleton_method(owner, "scan_args_with_rest", (void *)scan_args_with_rest, -1);
     rb_define_singleton_method(owner, "native_string_buffer", (void *)native_string_buffer, 0);
     rb_define_singleton_method(owner, "append_encoded", (void *)append_encoded, 2);
     rb_define_singleton_method(owner, "locked_string", (void *)locked_string, 1);
     rb_define_singleton_method(owner, "collect_yields", (void *)collect_yields, 1);
+    rb_define_singleton_method(owner, "first_yield", (void *)first_yield, 1);
+    rb_define_singleton_method(owner, "catch_from_callback", (void *)catch_from_callback, 1);
+    rb_define_singleton_method(owner, "array_stack", (void *)array_stack, 3);
     rb_define_singleton_method(owner, "pack_integer", (void *)pack_integer, 2);
     rb_define_singleton_method(owner, "seven_args", (void *)seven_args, 7);
     rb_define_singleton_method(owner, "native_property", (void *)native_property, 1);

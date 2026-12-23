@@ -125,7 +125,16 @@ class RubyGemsTest < Minitest::Test
       SH
       File.chmod(0o755, curl)
       File.write(File.join(dir, 'index.json'), <<~JSON)
-        {"example":{"patches":[{"file":"example-1.0.patch","versions":[">= 1.0","<= 1.2"]}]}}
+        {"example":{"patches":[
+          {"file":"example-1.0.patch","versions":[">= 1.0","<= 1.2"]},
+          {"file":"future.patch","versions":[">= 2.0"],"natalie":["> ENGINE"]},
+          {"file":"example-1.0.patch","versions":["= 2.0"],"natalie":[">= ENGINE","<= ENGINE"]},
+          {"file":"example-1.0.patch","versions":["= 2.2"],"natalie":[">= 0","< ENGINE"]}
+        ]},"next":{"patches":[
+          {"file":"example-1.0.patch","versions":["= 1.0.3"],"possible_versions":[">= 1.0.3"]},
+          {"file":"specific.patch","versions":["= 1.1.0"]},
+          {"file":"future.patch","versions":["= 0.9"],"possible_versions":[">= 1.0"],"natalie":["> ENGINE"]}
+        ]}}
       JSON
       File.write(File.join(dir, 'example-1.0.patch'), <<~PATCH)
         --- a/example.rb
@@ -134,11 +143,17 @@ class RubyGemsTest < Minitest::Test
         -before
         +after
       PATCH
+      File.write(
+        File.join(dir, 'specific.patch'),
+        File.read(File.join(dir, 'example-1.0.patch')).sub('+after', '+specific'),
+      )
       code = <<~'RUBY'
         require 'rubygems'
         require 'natalie/gem_patches'
 
-        %w[1.0 1.2 1.1.pre 1.3].each do |version|
+        index = File.join(ARGV.fetch(0), 'index.json')
+        File.write(index, File.read(index).gsub('ENGINE', RUBY_ENGINE_VERSION))
+        %w[1.0 1.2 1.1.pre 1.3 2.0 2.1 2.2].each do |version|
           directory = File.join(ARGV.fetch(0), version)
           Dir.mkdir(directory)
           path = File.join(directory, 'example.rb')
@@ -146,11 +161,83 @@ class RubyGemsTest < Minitest::Test
           Natalie::GemPatches.apply(Gem::Specification.new('example', version), directory)
           puts "#{version}: #{File.read(path).strip}"
         end
+        [['1.0.9', 'before'], ['1.1.0', 'before'], ['2.0', 'changed'], ['0.8', 'before']].each do |version, content|
+          path = File.join(ARGV.fetch(0), 'example.rb')
+          File.write(path, content + "\n")
+          Natalie::GemPatches.apply(Gem::Specification.new('next', version), ARGV.fetch(0))
+          puts "fallback: #{File.read(path).strip}"
+        end
       RUBY
       env = { 'PATH' => "#{dir}#{File::PATH_SEPARATOR}#{ENV.fetch('PATH')}", 'NATALIE_PATCH_FIXTURES' => dir }
       stdout, stderr, status = run_cli('--disable-gems', '-e', code, '--', dir, env:)
       assert status.success?, stderr
+      assert_includes stderr, 'did not apply to next-2.0'
+      assert_equal ["fallback: after\n", "fallback: specific\n", "fallback: changed\n", "fallback: before\n"],
+                   stdout.lines.grep(/^fallback:/)
+      assert_equal ["2.0: after\n", "2.1: before\n", "2.2: before\n"], stdout.lines.grep(/^2\./)
       assert_equal ["1.0: after\n", "1.2: after\n", "1.1.pre: before\n", "1.3: before\n"], stdout.lines.grep(/^1\./)
+    end
+  end
+
+  def test_extension_configuration_can_activate_an_installed_dependency
+    skip 'requires a bootstrapped compiler' if File.binread(NAT_BINARY, 2) == '#!'
+
+    Dir.mktmpdir do |dir|
+      home, source, destination = %w[gems source destination].map { |name| File.join(dir, name) }
+      FileUtils.mkdir_p([source, destination])
+      install_gem(home, 'natalie_build_dependency', '1.0', 'BuildDependency = :ready')
+      File.write(File.join(source, 'extconf.rb'), <<~'RUBY')
+        require 'mkmf'
+        requirement = '~> 1.0'
+        gem 'natalie_build_dependency', requirement
+        require 'natalie_build_dependency'
+        abort 'dependency did not load' unless BuildDependency == :ready
+        $INSTALLFILES << ['include/*.h', '$(rubylibdir)']
+        $VPATH << '$(srcdir)/nested'
+        $srcs = ['nested/build_fixture.c']
+        create_makefile('native/build_fixture')
+      RUBY
+      FileUtils.mkdir_p(File.join(source, 'nested'))
+      File.write(File.join(source, 'nested/build_fixture.c'), <<~'C')
+        #include <ruby.h>
+        #include <ruby/internal/symbol.h>
+        #include <ruby/re.h>
+        #include <ruby/vm.h>
+        static void first(ruby_vm_t *vm) { if (vm) puts("first"); }
+        static void second(ruby_vm_t *vm) { if (vm) puts("second"); }
+        static VALUE eighth(VALUE self, VALUE a, VALUE b, VALUE c, VALUE d, VALUE e, VALUE f, VALUE g, VALUE h) {
+            return h;
+        }
+        void Init_build_fixture(void) {
+            rb_define_global_function("eighth", eighth, 8);
+            RUBY_DATA_FUNC cleanup = free;
+            cleanup(NULL);
+            ruby_vm_at_exit(first);
+            ruby_vm_at_exit(second);
+            VALUE array = rb_ary_new();
+            rb_ary_push(array, rb_id2sym(rb_intern("ready")));
+            if (rb_array_len(array) == 1 && rb_ary_entry(array, 0) == ID2SYM(rb_intern("ready")))
+                puts("ready");
+        }
+      C
+      FileUtils.mkdir_p(File.join(source, 'include'))
+      File.write(File.join(source, 'include/fixture.h'), "#define FIXTURE 1\n")
+      builder = File.join(ROOT, 'exe/natalie-gem-extension.rb')
+      env = { 'GEM_HOME' => home, 'GEM_PATH' => gem_path(home) }
+      stdout, stderr, status = run_cli('--disable-gems', builder, source, destination, 'build-fixture', source, env:)
+      assert status.success?, stdout + stderr
+      assert File.file?(File.join(destination, 'native/build_fixture.natext'))
+      stdout, stderr, status =
+        run_cli(
+          '-I',
+          destination,
+          '-e',
+          "require 'native/build_fixture'; abort unless eighth(1,2,3,4,5,6,7,8) == 8",
+          env:,
+        )
+      assert status.success?, stderr
+      assert_equal %w[ready second first], stdout.lines.map(&:strip)
+      assert_equal "#define FIXTURE 1\n", File.read(File.join(destination, 'native/include/fixture.h'))
     end
   end
 
@@ -520,14 +607,16 @@ class RubyGemsTest < Minitest::Test
     Dir.mktmpdir('natalie-gem-cache') do |dir|
       home = File.join(dir, 'repository')
       feature = 'natalie_rg_cached'
+      install_gem(home, 'cached_dependency', '1.0', 'CachedDependency = :original')
       install_gem(home, feature, '1.0', <<~RUBY)
+        require 'cached_dependency'
         module NatalieRGCached
           autoload :Value, '#{feature}/value'
         end
       RUBY
       gem_dir = File.join(home, 'gems', "#{feature}-1.0")
       FileUtils.mkdir_p(File.join(gem_dir, 'lib', feature))
-      File.write(File.join(gem_dir, 'lib', feature, 'value.rb'), 'NatalieRGCached::Value = :original')
+      File.write(File.join(gem_dir, 'lib', feature, 'value.rb'), 'NatalieRGCached::Value = CachedDependency')
 
       platform, stderr, status = run_cli('-e', 'puts RUBY_PLATFORM')
       assert status.success?, stderr

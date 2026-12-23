@@ -462,7 +462,8 @@ fn resolve_send_method(
     if entry.visibility as c_int != PROTECTED {
         return SendResolution::Missing(MethodAccess::Private);
     }
-    if caller.is_some_and(|value| crate::object::value_is_a(value, Value::from_bits(scope as u64))) {
+    let owner = Value::from_bits(crate::method::method_owner(method) as u64);
+    if caller.is_some_and(|value| crate::object::value_is_a(value, owner)) {
         SendResolution::Found(method)
     } else {
         SendResolution::Missing(MethodAccess::Protected)

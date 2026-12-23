@@ -35,3 +35,14 @@ describe 'Pathname file operations' do
     child.sub(/txt$/, 'rb').basename.to_s.should == 'file.rb'
   end
 end
+
+describe 'Pathname#each_child' do
+  it 'yields child paths with or without the directory' do
+    dir = Pathname.new(__dir__)
+    dir.children.should.include?(Pathname.new(__FILE__).expand_path)
+    dir.each_child(false).to_a.should.include?(Pathname.new(File.basename(__FILE__)))
+    names = []
+    dir.each_child(false) { |name| names << name }
+    names.should == dir.children(false)
+  end
+end

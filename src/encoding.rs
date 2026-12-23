@@ -5,6 +5,8 @@
 
 mod cjk_tables;
 pub(crate) mod converter;
+mod gb18030;
+mod gb18030_tables;
 mod multibyte;
 mod single_byte;
 mod transcode;
@@ -427,7 +429,7 @@ fn family(encoding: usize) -> Family {
         5 => Family::Wide { unit: 4, big_endian: true },
         6 => Family::Wide { unit: 2, big_endian: false },
         7 => Family::Wide { unit: 2, big_endian: true },
-        8 | 9 | 57 => Family::MultiByte,
+        8 | 9 | 57 | gb18030::ENCODING => Family::MultiByte,
         1 | 2 | 10..=52 => Family::SingleByte,
         53 => Family::Marked { unit: 2 },
         54 => Family::Marked { unit: 4 },
@@ -953,6 +955,7 @@ const ENCODING_NAMES: &[(usize, &[&CStr])] = &[
     (8, &[c"Shift_JIS", c"SJIS"]),
     (9, &[c"EUC-JP", c"eucJP"]),
     (57, &[c"Big5", c"CP950"]),
+    (gb18030::ENCODING, &[c"GB18030"]),
     (27, &[c"ISO-8859-1", c"ISO8859-1"]),
     (28, &[c"ISO-8859-2", c"ISO8859-2"]),
     (29, &[c"ISO-8859-3", c"ISO8859-3"]),

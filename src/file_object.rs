@@ -499,7 +499,7 @@ fn file_initialize(
     let mut options = crate::ioutil::empty_options();
     let kwargs = keywords.get(0).unwrap_or(Value::NIL);
     let permissions = crate::ioutil::take_open_permissions(env, kwargs, args.get(2))?;
-    crate::ioutil::parse_open_options(env, args.get(1), kwargs, &mut options)?;
+    crate::ioutil::parse_file_options(env, args.get(1), kwargs, &mut options)?;
     let permissions = if permissions.is_nil() { 0o666 } else { int_argument(env, permissions)? };
     let target = args.get(0);
     if crate::object::is_integer(target) {
@@ -517,6 +517,10 @@ fn file_initialize(
         let external = if options.external_encoding.is_null() { Value::NIL } else { Value::from_bits(options.external_encoding as u64) };
         let internal = if options.internal_encoding.is_null() { Value::NIL } else { Value::from_bits(options.internal_encoding as u64) };
         crate::io_object::set_encoding(env, receiver, Some(external), Some(internal))?;
+    }
+    if options.bom {
+        let internal = if options.internal_encoding.is_null() { Value::NIL } else { Value::from_bits(options.internal_encoding as u64) };
+        crate::io_object::set_file_encoding_from_bom(env, receiver, internal)?;
     }
     if !block.is_null() {
         let message = crate::format_start(c"File::new() does not take block; use File::open() instead")?;

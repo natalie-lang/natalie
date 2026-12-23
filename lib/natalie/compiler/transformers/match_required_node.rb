@@ -10,8 +10,6 @@ module Natalie
             transform_array_pattern_node(node.pattern, node.value)
           when :find_pattern_node
             raise SyntaxError, 'FindPatternNode not yet supported'
-          when :hash_pattern_node
-            raise SyntaxError, 'HashPatternNode not yet supported'
           when :local_variable_target_node
             transform_local_variable_target_node(node.pattern, node.value)
           when :pinned_expression_node

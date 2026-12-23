@@ -881,8 +881,18 @@ crate::rust_call::rust_call!(nat_rust_thread_deliver_blocking_pending, |env, _, 
     deliver_pending(env, current_thread_value(), Checkpoint::Blocking).map(|_| Value::NIL)
 });
 
+// Only this thread mutates its held mutex list during normal execution.
+// Defer Ruby callbacks that could attempt to acquire the same mutex.
+pub(crate) fn can_run_finalizers() -> bool {
+    let thread = current_thread_value();
+    is_main_thread(thread) && unsafe { crate::gc::nat_rust_gc_lock_held() == 0 && (*thread_data(thread).mutexes.get()).len() == 0 }
+}
+
 /// Delivers the current thread's pending interrupts for native checkpoints.
 pub(crate) fn nat_rust_thread_deliver_pending(env: crate::env::EnvRef, checkpoint: Checkpoint) -> RubyResult<Value> {
+    if checkpoint == Checkpoint::NonBlocking {
+        crate::finalizer::checkpoint(env);
+    }
     crate::signal_module::deliver_pending(env)?;
     let thread = current_thread_value();
     if thread_data(thread).interrupts.pending.load(core::sync::atomic::Ordering::Acquire) {
@@ -1367,6 +1377,8 @@ pub(crate) struct ThreadData {
     last_process_status: AtomicU64,
     dispatch_cache: AtomicPtr<crate::method::DispatchCache>,
     pub(crate) allocations: crate::gc::LocalAllocations,
+    // The fixed native bound. end_of_stack moves when the GC saves registers.
+    machine_stack_bottom: AtomicPtr<c_void>,
 }
 
 #[repr(C)]
@@ -1520,6 +1532,14 @@ pub(crate) fn current_fiber() -> *mut c_void {
         return core::ptr::null_mut();
     }
     thread_data(thread).current_fiber()
+}
+
+pub(crate) fn machine_stack_bottom() -> *mut c_void {
+    let thread = current_thread_value();
+    if thread.to_bits() == 0 {
+        return core::ptr::null_mut();
+    }
+    thread_data(thread).machine_stack_bottom.load(Relaxed)
 }
 
 pub(crate) fn last_process_status() -> Value {
@@ -1920,6 +1940,7 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             }),
             start_of_stack: AtomicPtr::new(core::ptr::null_mut()),
             end_of_stack: AtomicPtr::new(core::ptr::null_mut()),
+            machine_stack_bottom: AtomicPtr::new(core::ptr::null_mut()),
             platform,
             suspend_status: AtomicU32::new(SUSPEND_LAUNCHING),
             sleeping: AtomicBool::new(false),
@@ -2093,6 +2114,7 @@ fn set_stack_bounds(thread: Value) {
     unsafe { nat_thread_current_stack(&mut start, &mut end) };
     data.set_start_of_stack(start);
     data.end_of_stack.store(end, Relaxed);
+    data.machine_stack_bottom.store(end, Relaxed);
 }
 
 /// Binds the calling native thread to `thread`: the thread-locals, the native
@@ -2357,6 +2379,7 @@ pub(crate) extern "C" fn nat_rust_clean_up_and_exit(status: c_int) -> ! {
     if current_thread_value().to_bits() == nat_rust_thread_main_pointer() as u64 {
         if let Some(env) = crate::global_env::global_env().main_env() {
             terminate_all(env);
+            crate::c_extension::run_vm_exit_callbacks();
         }
         if crate::gc::nat_rust_heap_release_at_exit() {
             crate::native_profiler::nat_rust_profiler_free();

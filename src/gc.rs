@@ -1200,9 +1200,13 @@ unsafe fn run_gc_cycle(heap: *mut HeapStorage, lazy: bool) {
         unsafe { mark_cells(stack) }
     };
     // Remove weak references before sweep can reuse their slots.
-    crate::string_object::retain_interned_strings(|value| {
+    let mut marked = |value: Value| {
         worklist.find_slot(value.to_bits() as usize).is_some_and(|(block, slot)| unsafe { (*block).slots.marks.contains(slot) })
-    });
+    };
+    crate::string_object::retain_interned_strings(&mut marked);
+    crate::class_object::retain_live_subclasses(&mut marked);
+    crate::finalizer::enqueue(&mut marked);
+    crate::weak_map::retain_live(marked);
     let mark_end = if profiled { crate::native_profiler::nat_rust_profiler_now() } else { 0 };
     while let Some(cell) = worklist.stack_cells.pop() {
         unsafe { stack_mark_bit(cell, stack_mark_offset).write(false) };
@@ -1352,6 +1356,7 @@ unsafe fn gather_roots(stack: *mut MarkStack, parallel: bool) {
         }
     }
     unsafe { nat_gc_scan_current_stack(visitor, start_of_stack) };
+    crate::finalizer::visit(|value| unsafe { nat_rust_visit_value(visitor, value) });
     unsafe { mark_cell(visitor, nat_rust_thread_current_exception()) };
     crate::thread_object::THREAD_LIST.with_ref(|threads| {
         let mut index = 0;
@@ -1838,7 +1843,7 @@ pub(crate) fn nat_rust_heap_release_at_exit() -> bool {
 
 extern "C" {
     fn nat_rust_gc_lock();
-    fn nat_rust_gc_lock_held() -> c_int;
+    pub(crate) fn nat_rust_gc_lock_held() -> c_int;
     fn nat_rust_gc_unlock();
 }
 
@@ -2029,6 +2034,9 @@ crate::rust_method::rust_method!(nat_rust_gc_dump, |_, _, _, _, _| {
     nat_rust_heap_dump(false);
     Ok(Value::NIL)
 });
+crate::rust_call::rust_call!(nat_rust_gc_live_slots, |_, _, _| {
+    crate::integer_methods::box_integer_magnitude(total_allocations() as u64, false)
+});
 crate::rust_method::rust_method!(nat_rust_gc_print_stats, |_, _, _, _, _| {
     unsafe { printf(c"allocations: %zu\n".as_ptr(), total_allocations()) };
     Ok(Value::from_bool(true))
@@ -2037,6 +2045,7 @@ crate::rust_method::rust_method!(nat_rust_gc_start_method, |env, _, args, _, _| 
     let mut detail = 0;
     let status = args.with_native(|frame| nat_rust_gc_start(env, frame, &mut detail));
     crate::read_outcome(status, detail)?;
+    crate::finalizer::checkpoint(env);
     Ok(Value::NIL)
 });
 

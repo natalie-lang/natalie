@@ -24,7 +24,7 @@ module NatalieGemExtension
     )
       flags =
         if RUBY_ENGINE == 'natalie'
-          ['--disable-gems']
+          %w[-r rubygems/natalie_executable]
         else
           ['-r', File.expand_path('natalie-gem-mkmf.rb', __dir__)]
         end
@@ -36,8 +36,15 @@ module NatalieGemExtension
       initializer = "nat_gem_init_#{Digest::SHA256.hexdigest(initializer_key)}"
       Dir.chdir(extension_dir) do
         return results unless File.file?('Makefile')
-        makefile_text = File.read('Makefile').sub(/^ruby_headers =.*$/, 'ruby_headers =')
-        File.write('Makefile', makefile_text)
+
+        makefile_text = File.read('Makefile')
+        unless makefile_text.match?(/^TARGET\s*=[ \t]*\S/)
+          # Some gems build a library for FFI in extconf and use a custom Makefile.
+          make(dest_path, results, extension_dir, dest_path, target_rbconfig:, n_jobs:)
+          return results
+        end
+
+        File.write('Makefile', makefile_text.sub(/^ruby_headers =.*$/, 'ruby_headers ='))
         File.open('Makefile', 'a') { |makefile| makefile.puts <<~MAKE }
             CPPFLAGS += -DInit_$(TARGET_NAME)=#{initializer}
 
@@ -46,7 +53,7 @@ module NatalieGemExtension
             \t@printf '%s\\n' "$(target_prefix)/$(TARGET)" '$(LIBPATH) $(LOCAL_LIBS) $(LIBS)' > natalie-extension.info
           MAKE
         begin
-          make(dest_path, results, extension_dir, nil, %w[clean natalie-extension], target_rbconfig:, n_jobs:)
+          make(dest_path, results, extension_dir, dest_path, %w[clean natalie-extension], target_rbconfig:, n_jobs:)
           feature, flags = File.readlines('natalie-extension.info', chomp: true)
           unless %r{\A(?:/[a-zA-Z0-9_-]+)+\z}.match?(feature)
             raise Gem::InstallError, "Invalid native extension target #{feature.inspect}"
@@ -55,7 +62,12 @@ module NatalieGemExtension
           FileUtils.mkdir_p(File.dirname(prefix))
           FileUtils.mv('natalie-extension.a', "#{prefix}.a")
           declaration = "archive #{File.basename(prefix)}.a\ninitializer #{initializer}\n"
-          requires.each { |dependency| declaration << "require #{dependency}\n" }
+          dependencies = requires
+          if File.file?('natalie.requires')
+            declared = File.readlines('natalie.requires').map(&:strip).reject { |line| line.empty? || line.start_with?('#') }
+            dependencies += declared
+          end
+          dependencies.uniq.each { |dependency| declaration << "require #{dependency}\n" }
           link_flags =
             Shellwords
               .split(flags)

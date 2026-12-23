@@ -3,6 +3,10 @@
 
 #include "../ruby.h"
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 typedef void rb_encoding;
 int rb_ascii8bit_encindex(void);
 int rb_utf8_encindex(void);
@@ -15,6 +19,7 @@ rb_encoding *rb_default_external_encoding(void);
 rb_encoding *rb_enc_from_index(int index);
 VALUE rb_enc_from_encoding(rb_encoding *encoding);
 rb_encoding *rb_find_encoding(VALUE value);
+rb_encoding *rb_to_encoding(VALUE value);
 int rb_enc_find_index(const char *name);
 const char *rb_enc_name(rb_encoding *encoding);
 int rb_enc_asciicompat(rb_encoding *encoding);
@@ -41,14 +46,19 @@ const char *rb_enc_left_char_head(const char *start, const char *pointer, const 
 long rb_enc_strlen(const char *start, const char *end, rb_encoding *encoding);
 long rb_memsearch(const void *needle, long needle_length, const void *haystack, long haystack_length, rb_encoding *encoding);
 void rb_must_asciicompat(VALUE value);
-_Noreturn void rb_enc_raise(rb_encoding *encoding, VALUE klass, const char *format, ...);
+NAT_C_NORETURN void rb_enc_raise(rb_encoding *encoding, VALUE klass, const char *format, ...);
 VALUE rb_enc_associate_index(VALUE value, int encoding);
 int rb_enc_str_coderange(VALUE value);
+#define ENCODING_SET(value, index) rb_enc_associate_index(value, index)
+#define ENC_CODERANGE_ASCIIONLY(value) (rb_enc_str_coderange(value) == ENC_CODERANGE_7BIT)
 int rb_enc_str_asciicompat_p(VALUE value);
 VALUE rb_enc_sprintf(rb_encoding *encoding, const char *format, ...);
 VALUE rb_enc_interned_str(const char *bytes, long length, rb_encoding *encoding);
 VALUE rb_enc_interned_str_cstr(const char *text, rb_encoding *encoding);
 VALUE rb_enc_str_new(const char *bytes, long length, rb_encoding *encoding);
+ID rb_intern3(const char *bytes, long length, rb_encoding *encoding);
+VALUE rb_str_encode(VALUE value, VALUE encoding, int flags, VALUE options);
+VALUE rb_enc_str_new_cstr(const char *bytes, rb_encoding *encoding);
 VALUE rb_enc_str_buf_cat(VALUE string, const char *bytes, long length, rb_encoding *encoding);
 VALUE rb_str_buf_cat_ascii(VALUE string, const char *bytes);
 VALUE rb_str_conv_enc(VALUE string, rb_encoding *source, rb_encoding *destination);
@@ -89,5 +99,9 @@ void rb_econv_check_error(rb_econv_t *converter);
 #define ENC_CODERANGE_7BIT 1
 #define ENC_CODERANGE_VALID 2
 #define RB_ENC_CODERANGE(value) rb_enc_str_coderange(value)
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

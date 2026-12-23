@@ -251,8 +251,10 @@ module Natalie
           end
           result = @stack.last || 4
           emit_return(result)
+          # Generated parsers can spend minutes in InstCombine on a single huge function.
+          attributes = @body.size >= 50_000 ? ' noinline optnone' : ''
           function = <<~LLVM
-            define #{@module_entry ? 'hidden' : 'internal'} i32 @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}, ptr %outcome) uwtable#{@subprogram ? " !dbg #{@subprogram}" : ''} {
+            define #{@module_entry ? 'hidden' : 'internal'} i32 @#{llvm_function_name}(ptr %env, i64 %self#{@function_name == 'nat_llvm_eval' ? '' : ', ptr %args, ptr %block'}#{@region_stack ? ', ptr %frame, ptr %exception' : ''}, ptr %outcome) uwtable#{attributes}#{@subprogram ? " !dbg #{@subprogram}" : ''} {
             entry:
             #{@allocas.join("\n")}
             #{@debug&.parameters(@subprogram, *@function_location, @parameters)}
