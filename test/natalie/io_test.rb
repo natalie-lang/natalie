@@ -1,6 +1,12 @@
 require_relative '../spec_helper'
 require_relative '../../spec/core/io/fixtures/classes'
 
+describe 'IO.popen' do
+  it 'inherits the parent process group by default' do
+    IO.popen('cat', 'w') { |io| Process.getpgid(io.pid).should == Process.getpgrp }
+  end
+end
+
 describe 'IO#eof?' do
   it 'waits for a pipe writer and leaves the first byte available for gets' do
     IO.pipe do |reader, writer|
