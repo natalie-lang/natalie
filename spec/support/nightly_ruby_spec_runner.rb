@@ -46,12 +46,11 @@ def send_stats(stats)
   uri = URI('https://natalie-lang.org/stats')
   https = Net::HTTP.new(uri.host, uri.port)
   https.use_ssl = true
-  form = if stats
-           URI.encode_www_form('secret' => ENV['STATS_API_SECRET'], 'stats' => stats.to_json)
-         else
-           URI.encode_www_form('secret' => ENV['STATS_API_SECRET'])
-         end
-  https.post(uri.path, form)
+  request = Net::HTTP::Post.new(uri)
+  form = { 'secret' => ENV.fetch('STATS_API_SECRET') }
+  form['stats'] = stats.to_json if stats
+  request.set_form(form, 'multipart/form-data')
+  https.request(request)
 end
 
 puts 'Testing stats server before run...'
