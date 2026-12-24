@@ -36,7 +36,7 @@ Being AOT compiled necessitates certain concessions.
 - **Gem compatibility.** Some gems need changes to run on Natalie, and we supply
   patches for common gems.
 
-## Building for Development
+## Building
 
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
