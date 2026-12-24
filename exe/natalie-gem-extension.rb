@@ -28,7 +28,10 @@ module NatalieGemExtension
         else
           ['-r', File.expand_path('natalie-gem-mkmf.rb', __dir__)]
         end
-      run(ruby + [*flags, File.basename(extension), *args], results, 'extconf', extension_dir) do
+      # RubyGems derives a checkout load path from the compiled builder's
+      # __dir__. Installed compilers already know their own RubyGems path.
+      command = RUBY_ENGINE == 'natalie' && RbConfig::NATALIE_INSTALL_PREFIX ? [RbConfig.ruby] : ruby
+      run(command + [*flags, File.basename(extension), *args], results, 'extconf', extension_dir) do
         log = File.join(extension_dir, 'mkmf.log')
         FileUtils.mv(log, dest_path) if File.file?(log)
       end
@@ -64,7 +67,8 @@ module NatalieGemExtension
           declaration = "archive #{File.basename(prefix)}.a\ninitializer #{initializer}\n"
           dependencies = requires
           if File.file?('natalie.requires')
-            declared = File.readlines('natalie.requires').map(&:strip).reject { |line| line.empty? || line.start_with?('#') }
+            declared =
+              File.readlines('natalie.requires').map(&:strip).reject { |line| line.empty? || line.start_with?('#') }
             dependencies += declared
           end
           dependencies.uniq.each { |dependency| declaration << "require #{dependency}\n" }

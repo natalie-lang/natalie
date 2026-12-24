@@ -39,6 +39,16 @@ module LibRubyParser
 end
 
 describe 'FFI' do
+  it 'resolves symbols in the current process' do
+    process =
+      Module.new do
+        extend FFI::Library
+        ffi_lib FFI::Library::CURRENT_PROCESS
+        attach_function :getpid, [], :int
+      end
+    process.getpid.should == Process.pid
+  end
+
   it 'raises an error if the library cannot be found' do
     lambda do
       Module.new do

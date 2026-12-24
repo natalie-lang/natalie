@@ -30,6 +30,8 @@
             libtool
             libffi
             libyaml
+            libxml2
+            llvmPackages.llvm.dev
             openssl
             pkg-config
             ruby_4_0
@@ -56,6 +58,10 @@
           NAT_STREE = "${pkgs.rubyPackages_4_0.syntax_tree}/bin/stree";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           NAT_LLVM_LIBRARY = "${pkgs.llvmPackages.llvm.lib}/lib/libLLVM${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+          # Native inputs for the host linker when packaging outside the Nix ABI.
+          NAT_PACKAGE_LIBDIRS = pkgs.lib.makeLibraryPath (with pkgs; lib.optionals stdenv.hostPlatform.isLinux [
+            stdenv.cc.cc.lib libffi libyaml openssl zlib libxml2
+          ]);
           # The ffi-clang gem that ext/tm's doc-comment tests use loads this.
           LIBCLANG = "${pkgs.llvmPackages.libclang.lib}/lib/libclang${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
         };

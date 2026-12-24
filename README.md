@@ -50,6 +50,19 @@ nix develop
 rake
 ```
 
+### Installation
+
+This builds and installs Natalie to the specified prefix:
+
+```sh
+nix develop -c rake install PREFIX="$HOME/opt/natalie"
+```
+
+Specify `BINDIR=some/path` if you want the binaries linked somewhere in addition to `$PREFIX/bin`.
+
+LLVM is statically linked into the installed Natalie compiler. You still need a system C toolchain
+to compile programs, e.g. `build-essential` on Ubuntu, Xcode Command Line Tools on macOS.
+
 ## Usage
 
 **REPL:**

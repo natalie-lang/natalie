@@ -306,6 +306,8 @@ class BuildDirTest < Minitest::Test
 
   def test_multiple_programs_reuse_the_same_required_ruby_object
     Dir.mktmpdir('natalie-llvm-cache') do |dir|
+      # Match the compiler's Dir.pwd even when /tmp is a symlink.
+      dir = File.realpath(dir)
       cache = File.join(dir, 'build')
       dependency = File.join(dir, 'dependency.rb')
       first = File.join(dir, 'first.rb')
@@ -319,7 +321,10 @@ class BuildDirTest < Minitest::Test
       assert_equal 2, objects.size # dependency.rb and runtime_eval.rb
       objects.each { |path| File.utime(Time.at(1), Time.at(1), path) }
 
-      assert_equal "43\n", run_ok(cache, second)
+      stdout, stderr, status = Open3.capture3(NAT_BINARY, "--build-dir=#{cache}", second, chdir: dir)
+      assert status.success?, stderr
+      assert_equal ["compiled: second.rb\n"], stdout.lines.grep(/^compiled:/)
+      assert_equal "43\n", stdout.lines.last
       assert_equal objects, Dir[File.join(cache, 'llvm_units', '*.o')]
       objects.each { |path| assert_equal Time.at(1), File.mtime(path) }
 

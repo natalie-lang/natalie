@@ -28,7 +28,7 @@ module Natalie
       DARWIN = RUBY_PLATFORM.match?(/darwin/)
       OPENBSD = RUBY_PLATFORM.match?(/openbsd/)
 
-      DL_EXT = RbConfig::CONFIG['DLEXT']
+      SO_EXT = RbConfig::CONFIG['SOEXT']
 
       INC_PATHS = [File.join(ROOT_DIR, 'include'), File.join(BUILD_DIR), File.join(BUILD_DIR, 'onigmo/include')].freeze
 

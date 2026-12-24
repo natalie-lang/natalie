@@ -49,14 +49,7 @@ module Natalie
           puts "source file path is: #{ir_path}" if @compiler.options[:keep_source]
           source_digest = Digest::SHA256.hexdigest(source)
           key = digest(['llvm-ir-sha256-v1', source_digest, native.cache_key, @compiler.build])
-          cached(path, key, source_path) do |temporary|
-            if shared
-              unit = shared_llvm_object(key) { |output| native.emit_object(source, output) }
-              File.binwrite(temporary, File.binread(unit))
-            else
-              native.emit_object(source, temporary)
-            end
-          end
+          cached(path, key, source_path, shared:) { |temporary| native.emit_object(source, temporary) }
           path
         end
 
@@ -133,7 +126,7 @@ module Natalie
           path
         end
 
-        def cached(path, key, source_path)
+        def cached(path, key, source_path, shared: false)
           label = source_path.delete_prefix(File.join(Dir.pwd, ''))
           manifest_path = "#{path}.json"
           manifest =
@@ -147,9 +140,19 @@ module Natalie
             puts "unchanged: #{label}" if @compiler.build_dir && ENV['NAT_VERBOSE'] && !@compiler.build_quietly?
             return
           end
+          compiled = !shared
           Tempfile.create(%w[object- .o], @directory) do |file|
             file.close
-            dependencies = yield(file.path)
+            if shared
+              unit =
+                shared_llvm_object(key) do |output|
+                  compiled = true
+                  yield output
+                end
+              File.binwrite(file.path, File.binread(unit))
+            else
+              dependencies = yield(file.path)
+            end
             raise CompileError, 'Compiler did not produce a nonempty object' unless File.size?(file.path)
             File.rename(file.path, path)
             write_if_changed(
@@ -157,7 +160,7 @@ module Natalie
               JSON.generate({ key: key, dependencies: dependencies.is_a?(Hash) ? dependencies : {} }),
             )
           end
-          puts "compiled: #{label}" if @compiler.build_dir && !@compiler.build_quietly?
+          puts "compiled: #{label}" if compiled && @compiler.build_dir && !@compiler.build_quietly?
         end
 
         def write_if_changed(path, content)

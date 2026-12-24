@@ -53,6 +53,7 @@ module FFI
   end
 
   module Library
+    CURRENT_PROCESS = Object.new.freeze
     LIBC = rust_call!('nat_rust_ffi_libc_name')
 
     # Tries each name (and, like ruby-ffi, the name with the shared library
@@ -62,12 +63,15 @@ module FFI
       extension = ".#{RbConfig::CONFIG['SOEXT']}"
       open =
         lambda do |name|
-          raise TypeError, "wrong argument type #{name.class} (expected String)" unless name.is_a?(String)
+          unless name.is_a?(String) || name.equal?(CURRENT_PROCESS)
+            raise TypeError, "wrong argument type #{name.class} (expected String)"
+          end
 
           library = FFI::DynamicLibrary.allocate
-          result = rust_call!('nat_rust_ffi_library_open', library, name)
+          result = rust_call!('nat_rust_ffi_library_open', library, name.equal?(CURRENT_PROCESS) ? nil : name)
           next library, nil if result == true
 
+          next nil, result if name.equal?(CURRENT_PROCESS)
           if (script = result[/\A(.+): invalid ELF header/, 1])
             target =
               begin

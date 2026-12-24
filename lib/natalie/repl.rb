@@ -5,25 +5,27 @@ require 'natalie/layout'
 require 'pp'
 require 'tempfile'
 
-LIBNAT_PATH = File.join(Natalie::Layout::BUILD_DIR, "libnat.#{RbConfig::CONFIG['SOEXT']}")
+unless defined?(Natalie::CLI)
+  LIBNAT_PATH = File.join(Natalie::Layout::BUILD_DIR, "libnat.#{RbConfig::CONFIG['SOEXT']}")
 
-unless File.exist?(LIBNAT_PATH)
-  puts 'libnat.so not found. Please run `rake`.'
-  exit 1
-end
+  unless File.exist?(LIBNAT_PATH)
+    puts 'libnat.so not found. Please run `rake`.'
+    exit 1
+  end
 
-module LibNat
-  extend FFI::Library
-  ffi_lib LIBNAT_PATH
+  module LibNat
+    extend FFI::Library
+    ffi_lib LIBNAT_PATH
 
-  attach_function :nat_init_libnat, %i[pointer pointer pointer], :int
+    attach_function :nat_init_libnat, %i[pointer pointer pointer], :int
 
-  def self.init
-    env = FFI::Pointer.from_env
-    self_ptr = to_ptr
-    outcome = FFI::MemoryPointer.new(:uint64)
-    status = nat_init_libnat(env, self_ptr, outcome)
-    raise "libnat failed to initialize (status #{status})" unless status.zero?
+    def self.init
+      env = FFI::Pointer.from_env
+      self_ptr = to_ptr
+      outcome = FFI::MemoryPointer.new(:uint64)
+      status = nat_init_libnat(env, self_ptr, outcome)
+      raise "libnat failed to initialize (status #{status})" unless status.zero?
+    end
   end
 end
 
@@ -114,99 +116,106 @@ KEYWORDS = %w[
   yield
 ].freeze
 
-vars = {}
-repl_num = 0
+def Natalie.run_repl(options = {})
+  requires = options.fetch(:require, []).map { |path| "require #{path.dump}" }
+  vars = {}
+  repl_num = 0
 
-Linenoise.completion_callback =
-  lambda do |input|
-    tokens = Natalie::Parser.new(input, '(repl)').tokenize.value.map(&:first)
-    tokens.pop if tokens.last.type == :EOF
-    token = tokens.last
-    locals = vars.keys.map(&:to_s)
-    completions = []
-    if token.type == :IDENTIFIER
-      (KEYWORDS + locals).each do |word|
-        completions << input + word[token.value.length..] if word.start_with?(token.value) && word != token.value
+  Linenoise.completion_callback =
+    lambda do |input|
+      tokens = Natalie::Parser.new(input, '(repl)').tokenize.value.map(&:first)
+      tokens.pop if tokens.last.type == :EOF
+      token = tokens.last
+      locals = vars.keys.map(&:to_s)
+      completions = []
+      if token.type == :IDENTIFIER
+        (KEYWORDS + locals).each do |word|
+          completions << input + word[token.value.length..] if word.start_with?(token.value) && word != token.value
+        end
       end
+      completions
     end
-    completions
-  end
 
-@env = nil
-@result_memory = FFI::Pointer.new_value
+  env = nil
+  result_memory = FFI::Pointer.new_value
 
-GC.disable
+  prompt = 'nat> '
+  lines = []
 
-LibNat.init
+  reset_lines =
+    lambda do
+      lines = []
+      prompt = 'nat> '
+    end
 
-prompt = 'nat> '
-lines = []
+  loop do
+    startup = !requires.empty?
+    line = startup ? requires.shift : Linenoise.readline(prompt)
+    break if line.nil?
 
-reset_lines =
-  lambda do
-    lines = []
-    prompt = 'nat> '
-  end
+    next if line.strip.empty?
 
-loop do
-  line = Linenoise.readline(prompt)
-  break if line.nil?
+    Linenoise.add_history(line) unless startup
 
-  next if line.strip.empty?
+    source_path = '(repl)'
+    line = line.strip if line.start_with?('nat> ') # Allow indented input on subsequent lines
+    lines << line
+    parser = Natalie::Parser.new(lines.join("\n"), source_path, locals: vars.keys)
+    ast =
+      begin
+        parser.ast
+      rescue Natalie::Parser::ParseError => e
+        # If the error is due to an unexpected end-of-input, we can ignore it
+        # and continue to read more lines.
+        # This is useful for multi-line input, like class and module definitions, do blocks, etc.
+        message = e.message
+        if message.include?('unexpected end-of-input') || message.include?('unterminated heredoc') ||
+             message.include?('unterminated string')
+          prompt = 'nat* '
+          next
+        end
 
-  Linenoise.add_history(line)
-
-  source_path = '(repl)'
-  line = line.strip if line.start_with?('nat> ') # Allow indented input on subsequent lines
-  lines << line
-  parser = Natalie::Parser.new(lines.join("\n"), source_path, locals: vars.keys)
-  ast =
-    begin
-      parser.ast
-    rescue Natalie::Parser::ParseError => e
-      # If the error is due to an unexpected end-of-input, we can ignore it
-      # and continue to read more lines.
-      # This is useful for multi-line input, like class and module definitions, do blocks, etc.
-      message = e.message
-      if message.include?('unexpected end-of-input') || message.include?('unterminated heredoc') ||
-           message.include?('unterminated string')
-        prompt = 'nat* '
+        reset_lines.call
+        puts e.message
+        puts e.backtrace
         next
       end
 
-      reset_lines.call
-      puts e.message
-      puts e.backtrace
-      next
-    end
+    reset_lines.call
 
-  reset_lines.call
+    compiler = Natalie::Compiler.new(ast: ast, path: source_path, encoding: parser.encoding)
+    compiler.load_path = options.fetch(:load_path, [])
+    compiler.repl = true
+    compiler.repl_num = (repl_num += 1)
+    compiler.vars = vars
 
-  compiler = Natalie::Compiler.new(ast: ast, path: source_path, encoding: parser.encoding)
-  compiler.repl = true
-  compiler.repl_num = (repl_num += 1)
-  compiler.vars = vars
+    temp = Tempfile.create("natalie-repl.#{RbConfig::CONFIG['SOEXT']}")
+    compiler.out_path = temp.path
 
-  temp = Tempfile.create("natalie-repl.#{RbConfig::CONFIG['SOEXT']}")
-  compiler.out_path = temp.path
+    compiler.compile
 
-  compiler.compile
+    vars = compiler.context[:vars]
 
-  vars = compiler.context[:vars]
+    library =
+      Module.new do
+        extend FFI::Library
+        ffi_lib temp.path
+        attach_function :EVAL, %i[pointer pointer], :int
+      end
 
-  library =
-    Module.new do
-      extend FFI::Library
-      ffi_lib temp.path
-      attach_function :EVAL, %i[pointer pointer], :int
-    end
+    env ||= FFI::Pointer.new_env
+    status = library.EVAL(env, result_memory)
 
-  @env ||= FFI::Pointer.new_env
-  status = library.EVAL(@env, @result_memory)
+    p result_memory.to_obj if status.zero? && !startup
 
-  p @result_memory.to_obj if status.zero?
+    File.unlink(temp.path)
+  end
 
-  File.unlink(temp.path)
+  Linenoise.save_history(HISTORY_PATH)
 end
 
-Linenoise.save_history(HISTORY_PATH)
+GC.disable
+unless defined?(Natalie::CLI)
+  LibNat.init
+  Natalie.run_repl
+end

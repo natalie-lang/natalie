@@ -185,10 +185,10 @@ mod sys {
     pub(super) struct Library(NonNull<c_void>);
 
     impl Library {
-        /// The library at `path`, or dlerror's message.
-        pub(super) fn open(path: &CStr) -> Result<Self, Option<Result<CText, NoMemory>>> {
-            // SAFETY: `path` is NUL-terminated.
-            let handle = unsafe { dlopen(path.as_ptr(), RTLD_LAZY) };
+        /// Open a library by name, or the current process when no name is given.
+        pub(super) fn open(path: Option<&CStr>) -> Result<Self, Option<Result<CText, NoMemory>>> {
+            // SAFETY: dlopen accepts a null pointer or a NUL-terminated path.
+            let handle = unsafe { dlopen(path.map_or(core::ptr::null(), CStr::as_ptr), RTLD_LAZY) };
             NonNull::new(handle).map(Library).ok_or_else(error)
         }
 
@@ -414,8 +414,8 @@ fn libc_name(_: Env, _: Value, _: CallArgs) -> RubyResult<Value> {
 // dlerror's message when it can't be opened.
 fn library_open(env: Env, _: Value, args: CallArgs) -> RubyResult<Value> {
     let library = args.get(0);
-    let name = c_text(env, args.get(1))?;
-    let handle = match Library::open(name.as_c_str()) {
+    let name = if args.get(1).is_nil() { None } else { Some(c_text(env, args.get(1))?) };
+    let handle = match Library::open(name.as_ref().map(|name| name.as_c_str())) {
         Ok(handle) => handle,
         Err(Some(Ok(message))) => return string_from_c_str(message.as_c_str()),
         Err(Some(Err(sys::NoMemory))) => return no_memory(env),

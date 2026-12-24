@@ -196,7 +196,12 @@ class Natalie::CLI
 
   def run
     load_code
-    if options[:ast]
+    if @repl && Natalie::Layout::PREFIX
+      # Reuse the installed compiler and its LLVM bindings in the REPL.
+      require_relative 'repl'
+      $VERBOSE = options[:warnings] if options.key?(:warnings)
+      Natalie.run_repl(options)
+    elsif options[:ast]
       require 'pp'
       pp parser.ast
     elsif options[:emit_llvm]
