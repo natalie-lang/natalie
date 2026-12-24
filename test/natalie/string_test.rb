@@ -632,6 +632,16 @@ describe 'String#split runtime behavior' do
     parts.should == %w[a x c]
   end
 
+  it 'searches for regexp separators in the edited receiver after yielding' do
+    input = +'a,b,c,d'
+    parts = []
+    input.split(/,/) do |part|
+      parts << part
+      input.setbyte(3, '!'.ord) if parts.size == 1
+    end
+    parts.should == %w[a b!c d]
+  end
+
   it 'checks regexp initialization even on an empty receiver' do
     -> { ''.split(Regexp.allocate) }.should raise_error(TypeError, 'uninitialized Regexp')
   end
@@ -1951,6 +1961,17 @@ describe 'string' do
       result.should == :finished
       ensured.should == true
       $~[0].should == 'b'
+    end
+
+    it 'preserves earlier matches and finds new matches after a same-size edit' do
+      input = +'aaba'
+      matches = []
+      input.scan(/a/) do
+        matches << $~
+        input.setbyte(2, 'a'.ord) if matches.size == 2
+      end
+      matches.map { |match| match.begin(0) }.should == [0, 1, 2, 3]
+      matches.map(&:string).should == %w[aaba aaba aaaa aaaa]
     end
 
     it 'rejects a resized receiver after yielding' do
