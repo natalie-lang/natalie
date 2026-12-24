@@ -655,6 +655,8 @@ class Socket < BasicSocket
     end
     data, sender = result
     socktype = rust_call!('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
+    return nil if data.empty? && socktype == Socket::SOCK_STREAM
+
     [data, Addrinfo.new(sender, family, socktype)]
   end
 
