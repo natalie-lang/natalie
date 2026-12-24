@@ -5,6 +5,23 @@ class CompilerTest < Minitest::Test
 
   parallelize_me!
 
+  def test_compiler_exits_before_the_application_runs
+    code = <<~'RUBY'
+      define_macro! 'compiler_pid!' do |call|
+        call.expand_ruby(Process.ppid.to_s)
+      end
+      begin
+        Process.kill(0, compiler_pid!)
+        abort 'compiler still running'
+      rescue Errno::ESRCH
+        puts :reaped
+      end
+    RUBY
+    stdout, stderr, status = run_cli('--no-cache', '-e', code)
+    assert status.success?, stderr
+    assert_equal "reaped\n", stdout
+  end
+
   def test_code_macro_compiles_erb_for_runtime_bindings_in_a_standalone_executable
     code = <<~'RUBY'
       require 'natalie/erb_macro'
