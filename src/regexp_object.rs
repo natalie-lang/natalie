@@ -1327,7 +1327,8 @@ fn search_match(
     if !capture {
         return Ok(Value::from_bool(true));
     }
-    let matched = nat_rust_regexp_match_result(owner, string, region.0)?;
+    let subject = crate::string_object::frozen_match_subject(string)?;
+    let matched = crate::match_data_object::nat_rust_new_match_data(region.0, string_pointer(subject), owner)?;
     region.0 = null_mut(); // MatchData owns the region after successful construction.
     Ok(matched)
 }
@@ -1645,25 +1646,6 @@ fn nat_rust_regexp_match_input(env: crate::env::EnvRef, subject: Value) -> RubyR
     } else {
         coerce_value(env, subject, ValueConversion::String)
     };
-    outcome
-}
-
-// A MatchData over a frozen subject: the String itself when frozen, else a
-// frozen copy of its class.
-fn nat_rust_regexp_match_result(owner: *mut c_void, string: *mut c_void, region: *mut c_void) -> RubyResult<Value> {
-    let outcome = (|| {
-        let mut subject = string;
-        if !value_is_frozen(Value::from_bits(string as u64)) {
-            let klass = crate::object::real_class(Value::from_bits(string as u64));
-            let encoding = crate::string_object::string_encoding(string);
-            let copy = crate::string_object::allocate_string(klass, encoding)?;
-            let pointer = string_pointer(copy);
-            crate::string_object::set_slice(pointer, &crate::string_object::string_to_vec(string))?;
-            crate::object::nat_rust_freeze_value(copy);
-            subject = pointer;
-        }
-        crate::match_data_object::nat_rust_new_match_data(region, subject, owner)
-    })();
     outcome
 }
 

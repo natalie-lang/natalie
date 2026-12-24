@@ -7,8 +7,7 @@ use crate::{
     float_object::{box_float, float_operand},
     hash_object::hash_ref,
     match_data_object::{
-        capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, nat_rust_match_subject,
-        surrounding_capture, CaptureSpan,
+        capture, last_capture, lookup_capture, lookup_capture_span, nat_rust_match_named_count, surrounding_capture, CaptureSpan,
     },
     nat_rust_visit_value,
     object::{duplicate_value, nat_rust_freeze_value, value_is_frozen},
@@ -402,6 +401,48 @@ fn string_modified<T>(env: crate::env::EnvRef) -> RubyResult<T> {
     crate::errors::raise(env, c"RuntimeError", &[crate::errors::Part::Text(b"string modified")])
 }
 
+// MatchData retains a frozen String of the receiver's class. Build the
+// buffer in one copy, releasing the receiver before allocating a Ruby object.
+pub(crate) fn frozen_match_subject(string: *mut c_void) -> RubyResult<Value> {
+    let value = Value::from_bits(string as u64);
+    if value_is_frozen(value) {
+        return Ok(value);
+    }
+    let receiver = string_object(string).unwrap_or_else(|| crate::abort());
+    let mut buffer = crate::string_buffer::StringBuffer::new();
+    if !receiver.read_buffer(|bytes| buffer.set_slice(bytes)) {
+        return out_of_memory();
+    }
+    let snapshot = allocate_buffer(crate::object::real_class(value), receiver.encoding(), buffer)?;
+    nat_rust_freeze_value(snapshot);
+    Ok(snapshot)
+}
+
+// Repeated regexp searches can use the same immutable bytes until a
+// callback edits the receiver, even if its address and length stay fixed.
+struct MatchSubject {
+    receiver: Gc<StringObject>,
+    snapshot: Option<(u32, Value)>,
+}
+
+impl MatchSubject {
+    fn new(string: *mut c_void) -> Self {
+        Self { receiver: string_object(string).unwrap_or_else(|| crate::abort()), snapshot: None }
+    }
+
+    fn current(&mut self) -> RubyResult<*mut c_void> {
+        let revision = self.receiver.revision().load(core::sync::atomic::Ordering::Relaxed);
+        if let Some((previous, snapshot)) = self.snapshot {
+            if previous == revision {
+                return Ok(string_pointer(snapshot));
+            }
+        }
+        let snapshot = frozen_match_subject(self.receiver.as_ptr().cast())?;
+        self.snapshot = Some((revision, snapshot));
+        Ok(string_pointer(snapshot))
+    }
+}
+
 enum SubstitutionReplacement<'a> {
     Template(*mut c_void),
     Hash(*mut c_void),
@@ -460,30 +501,20 @@ fn nat_rust_substitute_string(
         let result = allocate_sized_string(0, encoding)?;
         let output = result.to_bits() as *mut c_void;
         let mut source = string;
-        let receiver = string_object(string).unwrap_or_else(|| crate::abort());
-        let revision = || receiver.revision().load(core::sync::atomic::Ordering::Relaxed);
-        let mut version = revision();
-        let mut subject = string;
+        let mut subject = MatchSubject::new(string);
         let mut cursor = 0;
         let mut last = Value::NIL;
         loop {
-            // Reuse the previous MatchData's frozen copy unless a callback
-            // edited the receiver (even in place without changing its size).
-            let current = revision();
-            if current != version {
-                subject = string;
-                version = current;
-            }
-            let matched = match_at_byte_offset(env, caller, pattern, subject, cursor, false)?;
+            let snapshot = subject.current()?;
+            let matched = match_at_byte_offset(env, caller, pattern, snapshot, cursor, false)?;
             if matched.is_nil() {
                 break;
             }
             last = matched;
             let (begin, end) = crate::match_data_object::match_byte_span(matched);
-            subject = nat_rust_match_subject(matched.to_bits() as *const c_void);
             if !global && !inplace {
                 // Non-mutating sub works from the original string even if the callback edits it.
-                source = subject;
+                source = snapshot;
             }
             append_encoded_span(env, output, source, cursor, begin)?;
             let part = replacement.expand(env, matched)?;
@@ -540,8 +571,9 @@ fn nat_rust_scan_string(
         let shape = string_shape(string);
         let mut last = Value::NIL;
         let mut offset = 0;
+        let mut subject = MatchSubject::new(string);
         loop {
-            let matched = match_at_byte_offset(env, caller, pattern, string, offset, false)?;
+            let matched = match_at_byte_offset(env, caller, pattern, subject.current()?, offset, false)?;
             if matched.is_nil() {
                 break;
             }
@@ -966,7 +998,8 @@ fn split_regexp(output: &mut SplitOutput, regexp: Value) -> RubyResult<usize> {
     let mut region = SearchRegion::new(output.env)?;
     let (mut start, mut cursor) = (0, 0);
     let mut skipped_empty = false;
-    while output.fields_left != 0 && region.search(output.env, regexp, output.string, cursor)? {
+    let mut subject = MatchSubject::new(output.string);
+    while output.fields_left != 0 && region.search(output.env, regexp, subject.current()?, cursor)? {
         let Some((begin, end)) = region.span(0) else { break };
         if cursor == begin && begin == end {
             if !skipped_empty {
