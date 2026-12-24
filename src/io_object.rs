@@ -772,7 +772,7 @@ fn io_fsync(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords
 fn io_fdatasync(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let _fd = open_state(env, receiver)?.fileno;
     #[cfg(not(target_os = "macos"))]
-    if unsafe { crate::sys::fdatasync(_fd) } < 0 {
+    if crate::sys::fdatasync(_fd) < 0 {
         return raise_errno(env, errno());
     }
     Ok(Value::from_fixnum(0))
