@@ -306,6 +306,8 @@ class BuildDirTest < Minitest::Test
 
   def test_multiple_programs_reuse_the_same_required_ruby_object
     Dir.mktmpdir('natalie-llvm-cache') do |dir|
+      # Match the compiler's Dir.pwd even when /tmp is a symlink.
+      dir = File.realpath(dir)
       cache = File.join(dir, 'build')
       dependency = File.join(dir, 'dependency.rb')
       first = File.join(dir, 'first.rb')
