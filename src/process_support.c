@@ -85,20 +85,8 @@ static int spawn_pipe_command(pid_t *pid, const char *file, char *const argv[],
     if (error == 0 && merge_stderr)
         error = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
 
-    if (error == 0) {
-        posix_spawnattr_t attributes;
-        error = posix_spawnattr_init(&attributes);
-        if (error == 0) {
-            // A process group of its own lets a negative PID signal the
-            // command and its children.
-            error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETPGROUP);
-            if (error == 0)
-                error = posix_spawnattr_setpgroup(&attributes, 0);
-            if (error == 0)
-                error = posix_spawnp(pid, file, &actions, &attributes, argv, environ);
-            posix_spawnattr_destroy(&attributes);
-        }
-    }
+    if (error == 0)
+        error = posix_spawnp(pid, file, &actions, NULL, argv, environ);
 
     posix_spawn_file_actions_destroy(&actions);
     return error;
