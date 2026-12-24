@@ -241,9 +241,10 @@ class Natalie::CLI
   def compile_and_run
     out = Tempfile.create("natalie#{extension}")
     out.close
-    unless %w[p1 p2 p3 p4].include?(options[:debug])
-      options[:require].unshift(File.join(Natalie::Layout::LIB_DIR, 'natalie/runtime_eval.rb'))
-    end
+    # Pass dumps exit successfully without producing an executable.
+    return temporary_compiler(out.path).compile if %w[p1 p2 p3 p4].include?(options[:debug])
+
+    options[:require].unshift(File.join(Natalie::Layout::LIB_DIR, 'natalie/runtime_eval.rb'))
     case options[:debug]
     when 'gdb', 'lldb', 'strace'
       temporary_compiler(out.path).compile
