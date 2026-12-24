@@ -112,22 +112,20 @@ describe 'Socket#recvfrom' do
       end
 
       it "returns nil on a closed stream socket" do
-        NATFIXME 'returns nil on a closed stream socket', exception: ArgumentError, message: 'bad sockaddr' do
-          t = Thread.new do
-            client, _ = @server.accept
-            client.recvfrom(10)
-          ensure
-            client.close if client
-          end
-
-          Thread.pass while t.status and t.status != "sleep"
-          t.status.should_not == nil
-
-          @client.connect(@server_addr)
-          @client.close
-
-          t.value.should == nil
+        t = Thread.new do
+          client, _ = @server.accept
+          client.recvfrom(10)
+        ensure
+          client.close if client
         end
+
+        Thread.pass while t.status and t.status != "sleep"
+        t.status.should_not == nil
+
+        @client.connect(@server_addr)
+        @client.close
+
+        t.value.should == nil
       end
     end
 

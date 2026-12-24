@@ -3919,7 +3919,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] library/socket/socket/pack_sockaddr_un_spec.rb
 - [-] library/socket/socket/pair_spec.rb
 - [ ] library/socket/socket/recvfrom_nonblock_spec.rb
-- [-] library/socket/socket/recvfrom_spec.rb
+- [x] library/socket/socket/recvfrom_spec.rb
 - [x] library/socket/socket/remote_address_spec.rb
 - [x] library/socket/socket/sockaddr_in_spec.rb
 - [x] library/socket/socket/sockaddr_un_spec.rb

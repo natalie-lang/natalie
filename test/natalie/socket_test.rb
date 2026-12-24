@@ -5,6 +5,15 @@ require_relative '../../spec/library/socket/fixtures/classes'
 
 describe 'Addrinfo' do
   describe '.new' do
+    it 'round-trips an empty packed address' do
+      address = Addrinfo.new(''.b)
+      address.afamily.should == Socket::AF_UNSPEC
+      address.pfamily.should == Socket::PF_UNSPEC
+      address.inspect.should == '#<Addrinfo: empty-sockaddr>'
+      address.to_sockaddr.should == ''.b
+      address.to_sockaddr.encoding.should == Encoding::BINARY
+    end
+
     it 'works with packed sockaddr strings' do
       addrinfo = Addrinfo.new(Socket.pack_sockaddr_in(80, '127.0.0.1'))
       addrinfo.afamily.should == Socket::AF_INET
@@ -231,6 +240,39 @@ describe 'Socket' do
     it 'can unpack the result of BasicSocket#getsockname (which is often smaller than sizeof(struct sockaddr_un))' do
       packed = @server.getsockname
       Socket.unpack_sockaddr_un(packed).should == @path
+    end
+  end
+end
+
+platform_is :linux do
+  describe 'Abstract UNIX sockets' do
+    it 'packs the name without padding and preserves embedded NULs' do
+      name = "\0abc\0def".b
+      packed = Socket.pack_sockaddr_un(name)
+      packed.should == [Socket::AF_UNIX].pack('S') + name
+      Socket.unpack_sockaddr_un(packed).should == name
+      Addrinfo.unix(name).unix_path.should == name
+    end
+
+    it 'uses the full path buffer without reserving a terminator' do
+      name = "\0" + 'x' * 107
+      Socket.unpack_sockaddr_un(Socket.pack_sockaddr_un(name)).should == name
+      -> { Socket.pack_sockaddr_un(name + 'x') }.should raise_error(ArgumentError)
+    end
+
+    it 'connects to a named abstract socket' do
+      name = "\0natalie-#{Process.pid}\0server"
+      server = UNIXServer.new(name)
+      client = UNIXSocket.new(name)
+      peer = server.accept
+      server.path.should == name
+      client.peeraddr.last.should == name
+      client.write('hello')
+      peer.recvfrom(5).first.should == 'hello'
+    ensure
+      peer&.close
+      client&.close
+      server&.close
     end
   end
 end

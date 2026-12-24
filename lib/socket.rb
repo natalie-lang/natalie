@@ -655,6 +655,8 @@ class Socket < BasicSocket
     end
     data, sender = result
     socktype = rust_call!('nat_rust_socket_getsockopt', fileno, Socket::SOL_SOCKET, Socket::SO_TYPE).unpack1('i')
+    return nil if data.empty? && socktype == Socket::SOCK_STREAM
+
     [data, Addrinfo.new(sender, family, socktype)]
   end
 
@@ -980,6 +982,12 @@ class Addrinfo
     unix_path = port = host = nil
 
     if sockaddr.is_a?(String)
+      @pfamily = pfamily
+      if sockaddr.empty?
+        @afamily = Socket::AF_UNSPEC
+        return
+      end
+
       afamily = rust_call!('nat_rust_socket_family', sockaddr) or raise ArgumentError, 'bad sockaddr'
       case afamily
       when Socket::AF_UNIX
@@ -987,7 +995,6 @@ class Addrinfo
       when Socket::AF_INET, Socket::AF_INET6
         port, host = Socket.unpack_sockaddr_in(sockaddr)
       end
-      @pfamily = pfamily
     end
 
     if sockaddr.is_a?(Array)
@@ -1059,6 +1066,8 @@ class Addrinfo
 
   def to_sockaddr
     case @afamily
+    when Socket::AF_UNSPEC
+      ''.b
     when Socket::AF_UNIX
       Socket.pack_sockaddr_un(@unix_path)
     when Socket::AF_INET, Socket::AF_INET6
@@ -1109,7 +1118,9 @@ class Addrinfo
   end
 
   def inspect_sockaddr
-    if ipv4?
+    if afamily == Socket::AF_UNSPEC
+      'empty-sockaddr'
+    elsif ipv4?
       @ip_port.nil? || @ip_port.zero? ? ip_address : "#{ip_address}:#{ip_port}"
     elsif ipv6?
       @ip_port.nil? || @ip_port.zero? ? ip_address : "[#{ip_address}]:#{ip_port}"
