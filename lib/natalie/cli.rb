@@ -13,6 +13,7 @@ require 'fileutils'
 
 require_relative '../natalie'
 require_relative 'compiler/eval'
+require_relative 'compiler/native_build'
 require_relative 'compiler/backends/llvm_backend/object_cache'
 
 class Natalie::CLI
@@ -243,21 +244,16 @@ class Natalie::CLI
     unless %w[p1 p2 p3 p4].include?(options[:debug])
       options[:require].unshift(File.join(Natalie::Layout::LIB_DIR, 'natalie/runtime_eval.rb'))
     end
-    compiler.out_path = out.path
-    compiler.options[:temporary_output] = true
-    compiler.profile_app! if options[:profile] == :app
-    compiler.print_objects! if options[:print_objects]
-
     case options[:debug]
     when 'gdb', 'lldb', 'strace'
-      compiler.compile
+      temporary_compiler(out.path).compile
       flags = options[:debug] == 'gdb' ? %w[-x test/gdb-signals.gdb] : []
       system(options[:debug], *flags, out.path)
       @run_result = $?
     when 'callgrind'
       callgrind_out = Tempfile.create('callgrind.out')
       callgrind_out.close
-      compiler.compile
+      temporary_compiler(out.path).compile
       system('valgrind', '--tool=callgrind', "--callgrind-out-file=#{callgrind_out.path}", out.path, *@argv)
       puts 'Callgrind output written to:', callgrind_out.path
       if (binary = ENV['CALLGRIND_RUN'])
@@ -266,11 +262,21 @@ class Natalie::CLI
       end
     else
       if options[:profile] == :compiler
+        temporary_compiler(out.path)
         profile_compiler
       else
-        compiler.options[:dynamic_linking] = true
-        compiler.compile_cached(code)
-        run_temp_and_wait(out.path)
+        # Keep the launcher small while it waits for the application and owns
+        # its temporary files. Reap the compiler before starting the program.
+        pid = Process.fork do
+          temporary_compiler(out.path)
+          compiler.options[:dynamic_linking] = true
+          compiler.compile_cached(code)
+        rescue Natalie::Compiler::CompileError => e
+          abort e.message
+        end
+        Process.wait(pid)
+        @run_result = $?
+        run_temp_and_wait(out.path) if @run_result.success?
       end
     end
   ensure
@@ -278,6 +284,14 @@ class Natalie::CLI
       File.unlink(out.path) if File.exist?(out.path)
       FileUtils.rm_rf("#{out.path}.dSYM") if File.directory?("#{out.path}.dSYM")
     end
+  end
+
+  def temporary_compiler(path)
+    compiler.out_path = path
+    compiler.options[:temporary_output] = true
+    compiler.profile_app! if options[:profile] == :app
+    compiler.print_objects! if options[:print_objects]
+    compiler
   end
 
   def run_temp_and_wait(path)
