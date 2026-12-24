@@ -8,7 +8,7 @@ Natalie is an ahead-of-time Ruby compiler written in Ruby with a runtime written
 Rust. LLVM provides the compiler backend.
 
 Natalie aims to be compatible with Ruby 4.0 in every way possible, with some
-limitations since what we compile has to be known at before the program runs. Many of
+limitations since what we compile has to be known before the program runs. Many of
 Ruby's dynamic and metaprogramming features are available in Natalie, and with some minor
 modifications, many gems and programs compile and run. Natalie's gem installer applies
 [compatibility patches](https://github.com/natalie-lang/gem-patches) automatically
