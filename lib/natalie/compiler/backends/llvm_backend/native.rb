@@ -48,6 +48,19 @@ module Natalie
           'int LLVMTargetMachineEmitToFile(void*, void*, char*, int, void*)',
         ].freeze
 
+        def self.target_initializers(triple)
+          arch =
+            case triple
+            when /\A(aarch64|arm64)/
+              'AArch64'
+            when /\A(x86_64|i[3-6]86)/
+              'X86'
+            else
+              raise CompileError, "Unsupported LLVM host: #{triple}"
+            end
+          %w[TargetInfo Target TargetMC AsmPrinter].map { |component| "LLVMInitialize#{arch}#{component}" }
+        end
+
         def initialize(build: nil)
           @optimization = build == 'release' ? 3 : 0
           @sanitize_address = build == 'sanitized'
@@ -61,7 +74,7 @@ module Natalie
               Module.new { extend Fiddle::Importer }
             end
           @library = library
-          @api.dlload(@library)
+          @api.dlload(@library || FFI::Library::CURRENT_PROCESS)
           SIGNATURES.each { |signature| @api.extern(signature) }
         rescue API_ERROR => e
           checked = [*@llvm_paths, @library].compact.uniq.join(', ')
@@ -74,7 +87,9 @@ module Natalie
           @cache_key ||=
             begin
               identity =
-                if File.file?(@library)
+                if @library.nil?
+                  [NATALIE_COMPILER_FINGERPRINT, NATALIE_EMBEDDED_LLVM]
+                elsif File.file?(@library)
                   stat = File.stat(@library)
                   [File.realpath(@library), stat.size, stat.mtime.to_r.to_s]
                 else
@@ -135,20 +150,12 @@ module Natalie
                 "-apple-macosx#{ENV.fetch('MACOSX_DEPLOYMENT_TARGET')}",
               )
           end
-          arch =
-            case target_triple
-            when /\A(aarch64|arm64)/
-              'AArch64'
-            when /\A(x86_64|i[3-6]86)/
-              'X86'
-            else
-              raise CompileError, "Unsupported LLVM host: #{triple}"
+          Native
+            .target_initializers(target_triple)
+            .each do |name|
+              @api.extern("void #{name}()")
+              @api.send(name)
             end
-          %w[TargetInfo Target TargetMC AsmPrinter].each do |component|
-            name = "LLVMInitialize#{arch}#{component}"
-            @api.extern("void #{name}()")
-            @api.send(name)
-          end
           target_out = pointer_slot
           check(@api.LLVMGetTargetFromTriple(target_triple, target_out, error), error)
           # PIC permits both normal and shared linking.
@@ -201,6 +208,8 @@ module Natalie
 
         def library
           return ENV.fetch('NAT_LLVM_LIBRARY') if ENV['NAT_LLVM_LIBRARY']
+
+          return nil if defined?(NATALIE_EMBEDDED_LLVM)
 
           bundled = File.join(Layout::NATIVE_DIR, "libLLVM.#{RbConfig::CONFIG.fetch('SOEXT')}")
           return bundled if File.file?(bundled)

@@ -31,7 +31,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential git pkg-config patchelf llvm-18-dev libssl-dev libffi-dev libyaml-dev
+          sudo apt-get install -y build-essential git pkg-config patchelf llvm-18-dev libssl-dev libffi-dev libyaml-dev libxml2-dev libzstd-dev libedit-dev
           echo LLVM_CONFIG=llvm-config-18 >> "$GITHUB_ENV"
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
@@ -130,6 +130,27 @@ jobs:
           output=$(./app)
           echo "Standalone app output: $output"
           test "$output" = 64
+      - name: Verify Linux release with only a system C toolchain
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/Extracted Release/natalie:/opt/natalie:ro" ubuntu:24.04 bash -eu -c '
+            apt-get update -qq
+            apt-get install -y --no-install-recommends build-essential
+            export PATH=/opt/natalie/bin:$PATH
+            cd /tmp
+            test ! -e /opt/natalie/libexec/natalie/build/native/libLLVM.so
+            nm -D --defined-only /opt/natalie/bin/natalie | grep " LLVMContextCreate$"
+            echo "puts Math.cosh(0)" > hello.rb
+            test "$(natalie hello.rb)" = 1.0
+            natalie -e "raise unless File.read(%q{/proc/self/maps}).include?(%q{/libnatalie_base.so})"
+            echo "REPL_VALUE = 40" > preload.rb
+            result=$(printf "a = REPL_VALUE\na + 2\n" | natalie -I. -rpreload)
+            test "$result" = "$(printf "40\n42")"
+            natalie -c hello hello.rb
+            test "$(./hello)" = 1.0
+            natalie-gem --version
+            natalie-bundle --version
+          '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: natalie-${{ runner.os }}-${{ runner.arch }}

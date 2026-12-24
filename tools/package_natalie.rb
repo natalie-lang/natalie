@@ -15,15 +15,15 @@ class PackageNatalie
   # These glibc libraries and the ELF loader come from the target OS.
   SYSTEM_ELF = %r{\A(?:ld-linux[^/]*|lib(?:c|dl|m|mvec|pthread|resolv|rt|util|anl|nss_[^/]+))\.so(?:\.\d+)*\z}
 
-  def self.install(prefix, compiler, bindir: nil)
-    InstallNatalie.install(prefix, compiler, bindir:) { |root| new(root).bundle(compiler) }
+  def self.install(prefix, images, bindir: nil)
+    InstallNatalie.install(prefix, images, bindir:) { |root| new(root).bundle(images) }
   end
 
-  def self.create(output, compiler)
+  def self.create(output, images)
     FileUtils.mkdir_p(File.dirname(output))
     Dir.mktmpdir('natalie-package-') do |directory|
       prefix = File.join(directory, 'natalie')
-      install(prefix, compiler)
+      install(prefix, images)
       FileUtils.rm_f(File.join(prefix, 'libexec/.natalie-install.lock'))
 
       Tempfile.create(%w[.natalie- .tar.gz], File.dirname(output)) do |archive|
@@ -42,22 +42,24 @@ class PackageNatalie
     @libraries = {}
   end
 
-  def bundle(compiler)
+  def bundle(images)
     FileUtils.mkdir_p(File.join(@native, 'include'))
-    llvm = ENV['NAT_LLVM_LIBRARY'] || command(ENV.fetch('LLVM_CONFIG', 'llvm-config'), '--link-shared', '--libfiles')
-    copy_library(llvm, "libLLVM.#{SHARED_EXTENSION}")
+    if RUBY_PLATFORM.include?('linux')
+      copy_notices(File.join(command(ENV.fetch('LLVM_CONFIG', 'llvm-config'), '--libdir'), 'libLLVMCore.a'))
+    else
+      llvm = ENV['NAT_LLVM_LIBRARY'] || command(ENV.fetch('LLVM_CONFIG', 'llvm-config'), '--link-shared', '--libfiles')
+      copy_library(llvm, "libLLVM.#{SHARED_EXTENSION}")
+    end
     PACKAGES.each { |package, (libraries, headers)| copy_package(package, libraries, headers) }
     compile_rust_extensions
 
-    {
-      compiler => 'bin/natalie',
-      'build/natalie-bundle' => 'bin/natalie-bundle',
-      'build/natalie-gem' => 'bin/natalie-gem',
-      'build/natalie-gem-resolve' => 'build/natalie-gem-resolve',
-      "build/libnat.#{SHARED_EXTENSION}" => "build/libnat.#{SHARED_EXTENSION}",
-      "build/libnatalie_base.#{RbConfig::CONFIG.fetch('DLEXT')}" =>
-        "build/libnatalie_base.#{RbConfig::CONFIG.fetch('DLEXT')}",
-    }.each { |source, destination| @images[File.realpath(source)] = File.join(@root, destination) }
+    images.each { |destination, source| @images[File.realpath(source)] = File.join(@root, destination) }
+
+    if RUBY_PLATFORM.include?('linux')
+      # Strip build-time search paths from the prebuilt parser and zlib too.
+      @images[File.realpath('build/libprism.so')] = File.join(@root, 'build/prism/libprism.so')
+      @images[File.realpath('build/zlib/libz.so')] = File.realpath(File.join(@root, 'build/zlib/libz.so'))
+    end
 
     # Processing an image can discover additional libraries to include.
     until @images.empty?

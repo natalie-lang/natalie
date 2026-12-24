@@ -196,7 +196,12 @@ class Natalie::CLI
 
   def run
     load_code
-    if options[:ast]
+    if @repl && defined?(NATALIE_EMBEDDED_LLVM)
+      # Keep the REPL in the process that owns the LLVM symbols.
+      require_relative 'repl'
+      $VERBOSE = options[:warnings] if options.key?(:warnings)
+      Natalie.run_repl(options)
+    elsif options[:ast]
       require 'pp'
       pp parser.ast
     elsif options[:emit_llvm]

@@ -36,7 +36,7 @@ Being AOT compiled necessitates certain concessions.
 - **Gem compatibility.** Some gems need changes to run on Natalie, and we supply
   patches for common gems.
 
-## Building
+## Building for Development
 
 Natalie is tested on macOS and Ubuntu Linux. Windows is not yet supported.
 
@@ -49,6 +49,17 @@ on its own.
 nix develop
 rake
 ```
+
+### Installation
+
+This builds and installs Natalie to the specified prefix:
+
+```sh
+nix develop
+rake install PREFIX="$HOME/opt/natalie"
+```
+
+Specify `BINDIR=some/path` if you want the binaries linked somewhere in addition to `$PREFIX/bin`.
 
 ## Usage
 

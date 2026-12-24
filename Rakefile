@@ -226,7 +226,7 @@ task :install, %i[prefix bindir] do |_, args|
   Rake::Task[GEM_CLI].invoke
   Rake::Task[BUNDLE_CLI].invoke
   Rake::Task[:rubygems_cache].invoke
-  PackageNatalie.install(prefix, STAGE1_COMPILER, bindir:)
+  PackageNatalie.install(prefix, package_images, bindir:)
   puts "Installed Natalie in #{prefix}"
   puts "Linked Natalie commands in #{bindir}" if bindir && !File.identical?(bindir, File.join(prefix, 'bin'))
 end
@@ -237,7 +237,7 @@ task package: [:build_release, STAGE1_COMPILER, GEM_CLI, BUNDLE_CLI, :rubygems_c
   platform = RbConfig::CONFIG.fetch('host_os').start_with?('darwin') ? 'darwin' : 'linux'
   output =
     File.expand_path(ENV.fetch('OUTPUT') { "build/natalie-#{platform}-#{RbConfig::CONFIG.fetch('host_cpu')}.tar.gz" })
-  PackageNatalie.create(output, STAGE1_COMPILER)
+  PackageNatalie.create(output, package_images)
   puts "Packaged Natalie in #{output}"
 end
 
@@ -1048,7 +1048,54 @@ file 'build/rubygems-cache/manifest.json' => [
   end
 end
 
-def build_stage(output, *compiler)
+def package_images
+  images = {
+    'bin/natalie' => STAGE1_COMPILER,
+    'bin/natalie-bundle' => BUNDLE_CLI,
+    'bin/natalie-gem' => GEM_CLI,
+    'build/natalie-gem-resolve' => 'build/natalie-gem-resolve',
+    "build/libnat.#{SO_EXT}" => "build/libnat.#{SO_EXT}",
+    "build/libnatalie_base.#{DL_EXT}" => "build/libnatalie_base.#{DL_EXT}",
+  }
+  return images unless RUBY_PLATFORM.include?('linux')
+
+  require_relative 'tools/embedded_llvm'
+  directory = 'build/package/bin'
+  mkdir_p directory
+  env = {}
+  # The Nix linker injects its own glibc and ELF interpreter. Relink the
+  # shipped tools and shared runtime with the host driver, keeping the
+  # development binaries and their cached objects intact.
+  if ENV['NAT_PACKAGE_LIBDIRS'] && File.executable?('/usr/bin/cc')
+    paths = ENV.fetch('NAT_PACKAGE_LIBDIRS').split(':')
+    flags = paths.flat_map { |path| ["-L#{path}", "-Wl,-rpath,#{path}"] }
+    env['CC'] = ['env', 'PATH=/usr/bin:/bin', '/usr/bin/cc', *flags].shelljoin
+    images['build/libnatalie_base.so'] = 'build/package/libnatalie_base.so'
+    sh(
+      { 'PATH' => '/usr/bin:/bin' },
+      '/usr/bin/cc',
+      *flags,
+      '-shared',
+      '-o',
+      images['build/libnatalie_base.so'],
+      *OBJECT_FILES,
+      RUST_SUPPORT_ARCHIVE,
+      'build/onigmo/lib/libonigmo.a',
+      '-lm',
+    )
+    images['bin/natalie-bundle'] = "#{directory}/natalie-bundle"
+    images['bin/natalie-gem'] = "#{directory}/natalie-gem"
+    images['build/natalie-gem-resolve'] = "#{directory}/natalie-gem-resolve"
+    build_gem_command(images['bin/natalie-bundle'], 'bundle', '-I', 'build/stdlib/lib', env:)
+    build_gem_command(images['bin/natalie-gem'], 'gem', env:)
+    build_gem_resolver(images['build/natalie-gem-resolve'], env:)
+  end
+  images['bin/natalie'] = "#{directory}/natalie"
+  build_stage(images['bin/natalie'], RbConfig.ruby, MRI_COMPILER, embedded: true, env:)
+  images
+end
+
+def build_stage(output, *compiler, embedded: false, env: {})
   bin_dir = File.dirname(output)
   mkdir_p bin_dir
   cache = File.join(File.dirname(bin_dir), 'cache')
@@ -1060,10 +1107,17 @@ def build_stage(output, *compiler)
     .sort
     .each { |path| fingerprint.update(path).update(Digest::SHA256.file(path).digest) }
   identity = File.expand_path('compiler_identity.rb', cache)
-  File.write(identity, "NATALIE_COMPILER_FINGERPRINT = #{fingerprint.hexdigest.inspect}.freeze\n")
+  config = "NATALIE_COMPILER_FINGERPRINT = #{fingerprint.hexdigest.inspect}.freeze\n"
+  config << "ENV['CC'] ||= #{ENV.fetch('NAT_CONFIG_CC').inspect}\n" if ENV['NAT_CONFIG_CC']
+  if embedded
+    config << "NATALIE_EMBEDDED_LLVM = #{EmbeddedLLVM.config('--version').inspect}.freeze\n"
+    env['NAT_LD_FLAGS'] = [ENV['NAT_LD_FLAGS'], EmbeddedLLVM.flags.shelljoin].compact.join(' ')
+    cache = 'build/stage1/cache'
+  end
+  File.write(identity, config)
   Dir.mktmpdir('natalie-', bin_dir) do |directory|
     temporary = File.join(directory, 'natalie')
-    sh(*compiler, '--disable-gems', "--build-dir=#{cache}", '-r', identity, '-c', temporary, MRI_COMPILER)
+    sh(env, *compiler, '--disable-gems', "--build-dir=#{cache}", '-r', identity, '-c', temporary, MRI_COMPILER)
     mv temporary, output
   end
 end
@@ -1152,11 +1206,12 @@ file GEM_CLI =>
   build_gem_command(t.name, 'gem')
 end
 
-def build_gem_command(output, name, *options)
+def build_gem_command(output, name, *options, env: {})
   Dir.mktmpdir("#{name}-cli-", 'build') do |directory|
     temporary = File.join(directory, File.basename(output))
     sh(
       {
+        **env,
         'GEM_HOME' => File.expand_path('gem-home', directory),
         'RUBYOPT' => nil,
         'RUBYLIB' => nil,
@@ -1188,10 +1243,14 @@ file 'build/natalie-gem-resolve' =>
            'lib/ffi.rb',
            'lib/ffi.rs',
          ] do |t|
+  build_gem_resolver(t.name)
+end
+
+def build_gem_resolver(output, env: {})
   Dir.mktmpdir('gem-resolver-', 'build') do |directory|
     temporary = File.join(directory, 'natalie-gem-resolve')
     sh(
-      { 'NAT_LD_FLAGS' => [ENV['NAT_LD_FLAGS'], '-rdynamic'].compact.join(' ') },
+      { **env, 'NAT_LD_FLAGS' => [ENV['NAT_LD_FLAGS'], '-rdynamic'].compact.join(' ') },
       RbConfig.ruby,
       MRI_COMPILER,
       '--disable-gems',
@@ -1201,7 +1260,7 @@ file 'build/natalie-gem-resolve' =>
       temporary,
       'exe/natalie-gem-resolve',
     )
-    mv temporary, t.name
+    mv temporary, output
   end
 end
 
@@ -1253,7 +1312,10 @@ rule '.c.o' => %w[
      ] do |t|
   optimize =
     current_build_mode == 'release' && %w[src/c_extension.c src/gc_lock.c src/thread_locals.c].include?(t.source.to_s)
-  sh "#{cc} -I include -I build/onigmo/include -g -fPIC #{'-O3' if optimize} #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
+  # Recent Nix clang defaults to TLSDESC. New linkers then require
+  # GLIBC_ABI_GNU2_TLS even on systems that support the older TLS ABI.
+  tls = '-mtls-dialect=gnu' if ENV['NAT_PACKAGE_LIBDIRS'] && RUBY_PLATFORM.start_with?('x86_64-linux')
+  sh "#{cc} -I include -I build/onigmo/include -g -fPIC #{tls} #{'-O3' if optimize} #{c_sanitizer_flags} -c -o #{t.name} #{t.source}"
 end
 
 def c_sanitizer_flags

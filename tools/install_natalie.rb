@@ -36,7 +36,7 @@ module InstallNatalie
     check_external_links(prefix, bindir)
   end
 
-  def install(prefix, compiler, bindir: nil)
+  def install(prefix, images, bindir: nil)
     libexec = File.join(prefix, 'libexec')
     prefix_bin = File.join(prefix, 'bin')
     payload = File.join(libexec, 'natalie')
@@ -49,7 +49,7 @@ module InstallNatalie
         Dir.mktmpdir('.natalie-', libexec) do |directory|
           staged = File.join(directory, 'new')
           previous = File.join(directory, 'previous')
-          stage(staged, compiler)
+          stage(staged, images)
           yield staged
           File.rename(payload, previous) if File.directory?(payload)
           begin
@@ -103,8 +103,7 @@ module InstallNatalie
     end
   end
 
-  def stage(directory, compiler)
-    runtime = RbConfig::CONFIG.fetch('DLEXT')
+  def stage(directory, images)
     shared = RbConfig::CONFIG.fetch('SOEXT')
     files = %w[
       LICENSE
@@ -119,7 +118,6 @@ module InstallNatalie
       build/libnatalie.a
       build/libnatalie_base.a
       build/libnatalie_runtime.rmeta
-      build/natalie-gem-resolve
       build/onigmo/include
       build/onigmo/lib
       build/prism/include
@@ -135,14 +133,11 @@ module InstallNatalie
       build/zlib/zconf.h
       build/zlib/zlib.h
     ]
-    files.concat(["build/libnatalie_base.#{runtime}", "build/libnat.#{shared}"])
     files.concat(Dir.glob('build/zlib/libz.*'))
     files.each { |path| copy(path, directory, path) }
     clean_gem_link_flags(directory)
     install_rubygems_cache(directory)
-    copy(compiler, directory, 'bin/natalie')
-    copy('build/natalie-gem', directory, 'bin/natalie-gem')
-    copy('build/natalie-bundle', directory, 'bin/natalie-bundle')
+    images.each { |destination, source| copy(source, directory, destination) }
     copy("build/libprism.#{shared}", directory, "build/prism/libprism.#{shared}")
     File.write(File.join(directory, MARKER), "Natalie installation\n")
   end
