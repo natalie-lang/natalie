@@ -460,18 +460,30 @@ fn nat_rust_substitute_string(
         let result = allocate_sized_string(0, encoding)?;
         let output = result.to_bits() as *mut c_void;
         let mut source = string;
+        let receiver = string_object(string).unwrap_or_else(|| crate::abort());
+        let revision = || receiver.revision().load(core::sync::atomic::Ordering::Relaxed);
+        let mut version = revision();
+        let mut subject = string;
         let mut cursor = 0;
         let mut last = Value::NIL;
         loop {
-            let matched = match_at_byte_offset(env, caller, pattern, string, cursor, false)?;
+            // Reuse the previous MatchData's frozen copy unless a callback
+            // edited the receiver (even in place without changing its size).
+            let current = revision();
+            if current != version {
+                subject = string;
+                version = current;
+            }
+            let matched = match_at_byte_offset(env, caller, pattern, subject, cursor, false)?;
             if matched.is_nil() {
                 break;
             }
             last = matched;
             let (begin, end) = crate::match_data_object::match_byte_span(matched);
+            subject = nat_rust_match_subject(matched.to_bits() as *const c_void);
             if !global && !inplace {
                 // Non-mutating sub works from the original string even if the callback edits it.
-                source = nat_rust_match_subject(matched.to_bits() as *const c_void);
+                source = subject;
             }
             append_encoded_span(env, output, source, cursor, begin)?;
             let part = replacement.expand(env, matched)?;
@@ -5536,7 +5548,8 @@ struct StringData {
     length: core::sync::atomic::AtomicUsize,
     digest: core::sync::atomic::AtomicU64,
     access: crate::gc::StorageLock,
-    chilled: u32,
+    chilled: u8,
+    revision: core::sync::atomic::AtomicU32,
     temporary_lock: core::sync::atomic::AtomicBool,
     // Cached encoding validity and ASCII-only state.
     coderange: core::sync::atomic::AtomicU32,
@@ -5615,7 +5628,7 @@ impl Gc<StringObject> {
     pub(crate) fn set_encoding(&self, encoding: *mut c_void) {
         self.access().with(|| {
             unsafe { (*self.data()).encoding.store(encoding, core::sync::atomic::Ordering::Relaxed) };
-            self.forget_coderange();
+            self.invalidate_string_caches();
         });
         core::hint::black_box(self.value());
     }
@@ -5624,12 +5637,20 @@ impl Gc<StringObject> {
     fn buffer_changed(&self) {
         unsafe { (*self.data()).digest.store(0, core::sync::atomic::Ordering::Relaxed) };
         unsafe { (*self.data()).length.store((*self.data()).buffer.len(), core::sync::atomic::Ordering::Relaxed) };
-        self.forget_coderange();
+        self.invalidate_string_caches();
     }
 
-    // Edits to the bytes forget whether they're valid in the encoding.
-    fn forget_coderange(&self) {
-        self.coderange().store(CODERANGE_UNKNOWN, core::sync::atomic::Ordering::Relaxed);
+    fn revision(&self) -> &core::sync::atomic::AtomicU32 {
+        unsafe { &(*self.data()).revision }
+    }
+
+    // Both byte edits and encoding changes invalidate cached match subjects.
+    fn invalidate_string_caches(&self) {
+        use core::sync::atomic::Ordering::Relaxed;
+        // Writers already hold exclusive access to the buffer.
+        let revision = self.revision();
+        revision.store(revision.load(Relaxed).wrapping_add(1), Relaxed);
+        self.coderange().store(CODERANGE_UNKNOWN, Relaxed);
     }
 
     fn coderange(&self) -> &core::sync::atomic::AtomicU32 {
@@ -5640,11 +5661,11 @@ impl Gc<StringObject> {
         self.edit_buffer(|buffer| buffer.truncate(length));
     }
 
-    fn chilled(&self) -> u32 {
+    fn chilled(&self) -> u8 {
         unsafe { (*self.data()).chilled }
     }
 
-    fn set_chilled(&self, chilled: u32) {
+    fn set_chilled(&self, chilled: u8) {
         unsafe { (*self.data()).chilled = chilled };
     }
 }
@@ -5666,6 +5687,7 @@ fn allocate_buffer(klass: Value, encoding: *mut c_void, buffer: crate::string_bu
         encoding: core::sync::atomic::AtomicPtr::new(encoding),
         access: crate::gc::StorageLock::new(),
         chilled: 0,
+        revision: core::sync::atomic::AtomicU32::new(0),
         temporary_lock: core::sync::atomic::AtomicBool::new(false),
         coderange: core::sync::atomic::AtomicU32::new(CODERANGE_UNKNOWN),
         associated: core::sync::atomic::AtomicPtr::new(core::ptr::null_mut()),

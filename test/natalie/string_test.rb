@@ -549,6 +549,19 @@ describe 'String substitution' do
     input.should == 'aba'
   end
 
+  it 'keeps earlier matches intact and searches the edited receiver after a same-size change' do
+    input = +'aaaa'
+    subjects = []
+    result =
+      input.gsub(/a/) do
+        subjects << $~.string
+        input.setbyte(3, 98) if subjects.size == 2
+        'x'
+      end
+    result.should == 'xxxb'
+    subjects.should == %w[aaaa aaaa aaab]
+  end
+
   it 'rejects a resized receiver from a replacement callback before reusing match offsets' do
     input = +'aba'
     replacement =
@@ -1349,6 +1362,14 @@ describe 'string' do
   end
 
   describe '#gsub' do
+    it 'keeps binary encoding when replacing percent escapes with ASCII and binary bytes' do
+      replacements = { '%7B' => 123.chr, '%FF' => 255.chr, '%7D' => 125.chr, '+' => ' ' }
+      input = '%7Bkey+%FF%7D'.b * 1000
+      result = input.gsub(/\+|%\h\h/, replacements)
+      result.encoding.should == Encoding::BINARY
+      result.should == "{key \xFF}".b * 1000
+    end
+
     it 'returns a copy of the string with all matching substrings replaced' do
       s = 'foo bar foo bar'
       s.gsub(/foo/, 'bar').should == 'bar bar bar bar'
