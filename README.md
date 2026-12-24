@@ -30,7 +30,7 @@ Being AOT compiled necessitates certain concessions.
 
 - **Runtime evaluation.** `eval` and friends is unavailable, except for a static
   string, or when you run your program with the `natalie` CLI directly, since the
-  compiler must be available to compile what the new source.
+  compiler must be available to compile the new source.
 - **Loading Ruby files.** Natalie resolves `require`, `require_relative`, and `load`
   paths at compile time. Programs cannot build a list of files to load at runtime.
 - **Gem compatibility.** Some gems need changes to run on Natalie, and we supply
