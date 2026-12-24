@@ -24,6 +24,11 @@ module EmbeddedLLVM
     if RUBY_PLATFORM.include?('darwin')
       # The build directory shadows system -lz with a non-relocatable dylib.
       dependencies.map! { |flag| flag == '-lz' ? 'build/zlib/libz.a' : flag }
+      # Homebrew LLVM reports -lzstd without its library search path.
+      if dependencies.include?('-lzstd')
+        paths, status = Open3.capture2(ENV.fetch('PKG_CONFIG', 'pkg-config'), '--libs-only-L', 'libzstd')
+        dependencies.unshift(*paths.shellsplit) if status.success?
+      end
       # ld64 rescans archives and prefixes C symbols with an underscore.
       flags = symbols.map { |name| "-Wl,-u,_#{name}" }
       return *flags, '-Wl,-export_dynamic', *archives, '-lc++', *dependencies
