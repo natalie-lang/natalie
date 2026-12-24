@@ -43,7 +43,7 @@ stats = {
   ir: totals
 }
 
-uri = URI('https://stats.natalie-lang.org/perf_stats')
+uri = URI('https://natalie-lang.org/perf_stats')
 https = Net::HTTP.new(uri.host, uri.port)
 https.use_ssl = true
 form = URI.encode_www_form('secret' => ENV['STATS_API_SECRET'], 'stats' => stats.to_json)

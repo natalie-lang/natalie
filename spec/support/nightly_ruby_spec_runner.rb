@@ -43,7 +43,7 @@ def recursive_sort(hash)
 end
 
 def send_stats(stats)
-  uri = URI('https://stats.natalie-lang.org/stats')
+  uri = URI('https://natalie-lang.org/stats')
   https = Net::HTTP.new(uri.host, uri.port)
   https.use_ssl = true
   form = if stats
