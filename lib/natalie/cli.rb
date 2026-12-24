@@ -267,13 +267,14 @@ class Natalie::CLI
       else
         # Keep the launcher small while it waits for the application and owns
         # its temporary files. Reap the compiler before starting the program.
-        pid = Process.fork do
-          temporary_compiler(out.path)
-          compiler.options[:dynamic_linking] = true
-          compiler.compile_cached(code)
-        rescue Natalie::Compiler::CompileError => e
-          abort e.message
-        end
+        pid =
+          Process.fork do
+            temporary_compiler(out.path)
+            compiler.options[:dynamic_linking] = true
+            compiler.compile_cached(code)
+          rescue Natalie::Compiler::CompileError => e
+            abort e.message
+          end
         Process.wait(pid)
         @run_result = $?
         run_temp_and_wait(out.path) if @run_result.success?
