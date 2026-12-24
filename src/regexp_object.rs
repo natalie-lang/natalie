@@ -1210,22 +1210,27 @@ fn search_region(
         return Ok(MISMATCH);
     }
     let compiled = prepare_regexp(env, owner, &state, string)?;
-    // Search a stable copy of the subject bytes. Onigmo retains pointers
+    // Keep the subject bytes stable. Onigmo retains pointers
     // into the input for the duration of the search.
     let mut inline = [0u8; 128];
     let mut heap;
-    let subject = if length < inline.len() {
-        &mut inline[..]
+    let (bytes, length) = if value_is_frozen(Value::from_bits(string as u64)) {
+        // Frozen MatchData subjects can be searched repeatedly without copying.
+        (crate::string_object::string_bytes_address(string), length)
     } else {
-        heap = PatternOutput::with_capacity(length, 1, 1).or_else(|error| pattern_error(env, pattern.cast_mut(), error))?.0;
-        heap.resize(length.wrapping_add(1), 0);
-        &mut heap[..]
+        let subject = if length < inline.len() {
+            &mut inline[..]
+        } else {
+            heap = PatternOutput::with_capacity(length, 1, 1).or_else(|error| pattern_error(env, pattern.cast_mut(), error))?.0;
+            heap.resize(length.wrapping_add(1), 0);
+            &mut heap[..]
+        };
+        let length = crate::string_object::copy_subject(string, &mut subject[..length]);
+        if offset > length {
+            return Ok(MISMATCH);
+        }
+        (subject.as_ptr(), length)
     };
-    let length = crate::string_object::copy_subject(string, &mut subject[..length]);
-    if offset > length {
-        return Ok(MISMATCH);
-    }
-    let bytes = subject.as_ptr();
     let end = bytes.wrapping_add(length);
     let start = bytes.wrapping_add(offset);
     let result = unsafe {
@@ -1235,6 +1240,7 @@ fn search_region(
             SearchDirection::Anchored => onig_match(compiled, bytes, end, start, region, 0),
         }
     };
+    core::hint::black_box(string);
     core::hint::black_box(owner);
     Ok(result)
 }

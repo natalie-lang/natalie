@@ -831,25 +831,6 @@ fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
 }
 
 /// The encoding that can hold text in both encodings, or null.
-pub(crate) fn compatible_encodings(
-    first: *mut core::ffi::c_void,
-    first_ascii: bool,
-    second: *mut core::ffi::c_void,
-    second_ascii: bool,
-) -> *mut core::ffi::c_void {
-    if first == second {
-        return first;
-    }
-    if !is_ascii_compatible(encoding_number(first)) || !is_ascii_compatible(encoding_number(second)) {
-        return core::ptr::null_mut();
-    }
-    match (first_ascii, second_ascii) {
-        (true, true) | (false, true) => first,
-        (true, false) => second,
-        (false, false) => core::ptr::null_mut(),
-    }
-}
-
 pub(crate) fn compatible_string_encodings(first: *mut core::ffi::c_void, second: *mut core::ffi::c_void) -> *mut core::ffi::c_void {
     use crate::string_object::nat_rust_string_ascii_only as ascii_only;
     let (first_encoding, second_encoding) = (crate::string_object::string_encoding(first), crate::string_object::string_encoding(second));
@@ -859,7 +840,18 @@ pub(crate) fn compatible_string_encodings(first: *mut core::ffi::c_void, second:
     if crate::string_object::string_length_at(first) == 0 {
         return if is_ascii_compatible(encoding_number(first_encoding)) && ascii_only(second) { first_encoding } else { second_encoding };
     }
-    compatible_encodings(first_encoding, ascii_only(first), second_encoding, ascii_only(second))
+    if !is_ascii_compatible(encoding_number(first_encoding)) || !is_ascii_compatible(encoding_number(second_encoding)) {
+        return core::ptr::null_mut();
+    }
+    // An ASCII-only suffix fits regardless of the prefix's contents.
+    // Avoid rescanning a growing string on every append.
+    if ascii_only(second) {
+        first_encoding
+    } else if ascii_only(first) {
+        second_encoding
+    } else {
+        core::ptr::null_mut()
+    }
 }
 
 pub(crate) fn nat_rust_compatible_string_encodings(
