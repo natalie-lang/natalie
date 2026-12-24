@@ -20,16 +20,18 @@ The normal build compiles the builtin Ruby files into the runtime and builds
 the REPL's compiler library. Development builds use a shared LLVM 16 or newer.
 `nix develop` sets `NAT_LLVM_LIBRARY` to it. Compiled programs don't load LLVM.
 
-Linux installs and release archives link LLVM's native target, IR reader and
-optimization passes into the compiler. Set `LLVM_CONFIG` to the matching
-`llvm-config` when building with a versioned LLVM toolchain. It must have
-static archives and the development libraries listed by `--link-static
---system-libs`. The installed compiler resolves its LLVM C API through
-`FFI::Library::CURRENT_PROCESS`. An explicit `NAT_LLVM_LIBRARY` still wins.
+Linux and macOS installs and release archives statically link LLVM's native
+target, IR reader and optimization passes into the compiler. Set
+`LLVM_CONFIG` to the matching `llvm-config` when building with a versioned
+LLVM toolchain. It must have static archives and the development libraries
+listed by `--link-static --system-libs`. The installed compiler resolves its
+LLVM C API through `FFI::Library::CURRENT_PROCESS`. An explicit
+`NAT_LLVM_LIBRARY` still wins.
+
 Installed Linux and macOS compilers run the REPL in process. On macOS,
-the package includes a shared LLVM library. The linker finds the shared
-runtime by its `SOEXT` suffix (`.dylib`), while Ruby extensions use
-`DLEXT` (`.bundle`).
+ordinary scripts link against the shared runtime (`libnatalie_base.dylib`).
+The linker finds the runtime by its `SOEXT` suffix (`.dylib`), while Ruby
+extensions use `DLEXT` (`.bundle`).
 
 Use `NAT_CONFIG_CC` at build time to configure a default compiler driver.
 An explicit runtime `CC` takes precedence. The default is `cc`.

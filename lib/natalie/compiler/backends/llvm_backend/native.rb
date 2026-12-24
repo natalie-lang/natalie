@@ -211,9 +211,6 @@ module Natalie
 
           return nil if defined?(NATALIE_EMBEDDED_LLVM)
 
-          bundled = File.join(Layout::NATIVE_DIR, "libLLVM.#{RbConfig::CONFIG.fetch('SOEXT')}")
-          return bundled if File.file?(bundled)
-
           tool = ENV.fetch('LLVM_CONFIG', 'llvm-config')
           @llvm_paths = [tool]
           directory = `#{[tool, '--libdir'].shelljoin} 2>&1`.strip

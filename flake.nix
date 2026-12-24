@@ -30,6 +30,8 @@
             libtool
             libffi
             libyaml
+            libxml2
+            llvmPackages.llvm.dev
             openssl
             pkg-config
             ruby_4_0
@@ -42,8 +44,6 @@
             zlib
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
             llvmPackages.clang
-            llvmPackages.llvm.dev
-            libxml2
             patchelf
             valgrind
           ];

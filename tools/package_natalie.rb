@@ -44,12 +44,7 @@ class PackageNatalie
 
   def bundle(images)
     FileUtils.mkdir_p(File.join(@native, 'include'))
-    if RUBY_PLATFORM.include?('linux')
-      copy_notices(File.join(command(ENV.fetch('LLVM_CONFIG', 'llvm-config'), '--libdir'), 'libLLVMCore.a'))
-    else
-      llvm = ENV['NAT_LLVM_LIBRARY'] || command(ENV.fetch('LLVM_CONFIG', 'llvm-config'), '--link-shared', '--libfiles')
-      copy_library(llvm, "libLLVM.#{SHARED_EXTENSION}")
-    end
+    copy_notices(File.join(command(ENV.fetch('LLVM_CONFIG', 'llvm-config'), '--libdir'), 'libLLVMCore.a'))
     PACKAGES.each { |package, (libraries, headers)| copy_package(package, libraries, headers) }
     compile_rust_extensions
 

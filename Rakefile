@@ -1052,14 +1052,12 @@ end
 
 def package_images
   images = {
-    'bin/natalie' => STAGE1_COMPILER,
     'bin/natalie-bundle' => BUNDLE_CLI,
     'bin/natalie-gem' => GEM_CLI,
     'build/natalie-gem-resolve' => 'build/natalie-gem-resolve',
     "build/libnat.#{SO_EXT}" => "build/libnat.#{SO_EXT}",
     "build/libnatalie_base.#{SO_EXT}" => "build/libnatalie_base.#{SO_EXT}",
   }
-  return images unless RUBY_PLATFORM.include?('linux')
 
   require_relative 'tools/embedded_llvm'
   directory = 'build/package/bin'
@@ -1068,7 +1066,7 @@ def package_images
   # The Nix linker injects its own glibc and ELF interpreter. Relink the
   # shipped tools and shared runtime with the host driver, keeping the
   # development binaries and their cached objects intact.
-  if ENV['NAT_PACKAGE_LIBDIRS'] && File.executable?('/usr/bin/cc')
+  if RUBY_PLATFORM.include?('linux') && ENV['NAT_PACKAGE_LIBDIRS'] && File.executable?('/usr/bin/cc')
     paths = ENV.fetch('NAT_PACKAGE_LIBDIRS').split(':')
     flags = paths.flat_map { |path| ["-L#{path}", "-Wl,-rpath,#{path}"] }
     env['CC'] = ['env', 'PATH=/usr/bin:/bin', '/usr/bin/cc', *flags].shelljoin

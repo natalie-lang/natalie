@@ -74,6 +74,12 @@ jobs:
           grep -q 'BUNDLED WITH' Gemfile.lock
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
           if [[ $RUNNER_OS == macOS ]]; then
+            for root in "$RUNNER_TEMP/Natalie Test" "$prefix"; do
+              test -z "$(find "$root" -name 'libLLVM*.dylib')"
+              nm -gU "$root/bin/natalie" | grep ' _LLVMContextCreate$'
+              otool -L "$root/bin/natalie" > dependencies.log
+              if grep -E 'libLLVM|/nix/store/' dependencies.log; then exit 1; fi
+            done
             NAT_LD_FLAGS=-Wl,-t natalie --disable-gems -e 'puts 42' > link.log 2>&1
             grep -F '/libnatalie_base.dylib' link.log
             echo "REPL_VALUE = 40" > preload.rb

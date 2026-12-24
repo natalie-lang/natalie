@@ -18,12 +18,20 @@ module EmbeddedLLVM
     native = Natalie::Compiler::LlvmBackend::Native
     symbols = native::SIGNATURES.map { |signature| signature[/LLVM\w+/] }
     symbols.concat(native.target_initializers(config('--host-target')))
-    flags = symbols.flat_map { |name| ["-Wl,-u,#{name}", "-Wl,--export-dynamic-symbol=#{name}"] }
-    # REPL objects resolve their runtime calls in the compiler executable.
-    flags << '-Wl,--export-dynamic-symbol=nat_*'
     components = %w[native passes irreader]
     archives = config('--link-static', '--libfiles', *components).split
     dependencies = config('--link-static', '--system-libs', *components).shellsplit
+    if RUBY_PLATFORM.include?('darwin')
+      # The build directory shadows system -lz with a non-relocatable dylib.
+      dependencies.map! { |flag| flag == '-lz' ? 'build/zlib/libz.a' : flag }
+      # ld64 rescans archives and prefixes C symbols with an underscore.
+      flags = symbols.map { |name| "-Wl,-u,_#{name}" }
+      return *flags, '-Wl,-export_dynamic', *archives, '-lc++', *dependencies
+    end
+
+    flags = symbols.flat_map { |name| ["-Wl,-u,#{name}", "-Wl,--export-dynamic-symbol=#{name}"] }
+    # REPL objects resolve their runtime calls in the compiler executable.
+    flags << '-Wl,--export-dynamic-symbol=nat_*'
     [*flags, '-Wl,--start-group', *archives, '-Wl,--end-group', '-lstdc++', *dependencies]
   end
 end
