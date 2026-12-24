@@ -33,12 +33,17 @@ size_t nat_socket_unix_path_max(void) {
 // struct sockaddr_un. Returns its size, or 0 when the path is too long.
 size_t nat_socket_pack_unix(const char *path, size_t length, void *out) {
     struct sockaddr_un un;
-    if (length >= sizeof(un.sun_path))
+    if (length > sizeof(un.sun_path))
         return 0;
     memset(&un, 0, sizeof(un));
     un.sun_family = AF_UNIX;
     memcpy(un.sun_path, path, length);
     memcpy(out, &un, sizeof(un));
+#ifdef __linux__
+    // For abstract sockets every byte in the supplied length is part of the name.
+    if (length == 0 || path[0] == '\0')
+        return offsetof(struct sockaddr_un, sun_path) + length;
+#endif
     return sizeof(un);
 }
 
@@ -46,16 +51,19 @@ size_t nat_socket_pack_unix(const char *path, size_t length, void *out) {
 // AF_UNIX sockaddr.
 int nat_socket_unpack_unix(const void *address, size_t length, const char **path, size_t *path_length) {
     struct sockaddr_un un;
-    if (length > sizeof(un))
+    if (length < offsetof(struct sockaddr_un, sun_path) || length > sizeof(un))
         return -1;
     memset(&un, 0, sizeof(un));
     memcpy(&un, address, length);
     if (un.sun_family != AF_UNIX)
         return -1;
     const char *start = (const char *)address + offsetof(struct sockaddr_un, sun_path);
-    size_t available = length > offsetof(struct sockaddr_un, sun_path) ? length - offsetof(struct sockaddr_un, sun_path) : 0;
+    size_t available = length - offsetof(struct sockaddr_un, sun_path);
+    // MRI strips trailing padding but preserves leading and embedded NULs.
+    while (available && start[available - 1] == '\0')
+        available--;
     *path = start;
-    *path_length = strnlen(start, available);
+    *path_length = available;
     return 0;
 }
 

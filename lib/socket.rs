@@ -743,7 +743,7 @@ fn socket_unpack_unix(env: Env, _: Value, args: CallArgs) -> RubyResult<Value> {
         Some(found.len())
     });
     match length {
-        Some(length) => natalie_runtime::ext::utf8_string(path.get(..length).unwrap_or(&[])),
+        Some(length) => binary_string(path.get(..length).unwrap_or(&[])),
         None => Ok(Value::NIL),
     }
 }
