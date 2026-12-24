@@ -10,6 +10,9 @@ task default: :build
 
 DEFAULT_BUILD_MODE = 'release'.freeze
 MRI_COMPILER = 'exe/natalie'.freeze
+# MRI builds the tools and stage 1 together. The cache isolates each entry
+# point but shares required Ruby units with identical IR and target settings.
+BOOTSTRAP_CACHE = 'build/stage1/cache'.freeze
 STAGE1_COMPILER = 'build/stage1/bin/natalie'.freeze
 STAGE2_COMPILER = 'build/stage2/bin/natalie'.freeze
 DEFAULT_COMPILER = 'bin/natalie'.freeze
@@ -54,11 +57,11 @@ task :clean do
   rm_rf 'build/libnatalie_base.a'
   rm_rf 'build/libnatalie_rust_support.a'
   rm_rf "build/libnatalie_base.#{SO_EXT}"
-  rm_rf 'build/libnat'
+  rm_rf BOOTSTRAP_CACHE
   rm_rf 'build/stdlib'
   rm_rf 'build/rubygems'
   rm_rf 'build/rubygems-cache'
-  rm_rf %w[build/gem-resolver build/natalie-gem-resolve]
+  rm_rf 'build/natalie-gem-resolve'
   rm_rf "build/libnat.#{SO_EXT}"
   rm_rf Rake::FileList['build/*.o']
   rm_rf 'test/build'
@@ -1096,6 +1099,7 @@ def package_images
 end
 
 def build_stage(output, *compiler, embedded: false, env: {})
+  puts "Building #{output}"
   bin_dir = File.dirname(output)
   mkdir_p bin_dir
   cache = File.join(File.dirname(bin_dir), 'cache')
@@ -1112,7 +1116,7 @@ def build_stage(output, *compiler, embedded: false, env: {})
   if embedded
     config << "NATALIE_EMBEDDED_LLVM = #{EmbeddedLLVM.config('--version').inspect}.freeze\n"
     env['NAT_LD_FLAGS'] = [ENV['NAT_LD_FLAGS'], EmbeddedLLVM.flags.shelljoin].compact.join(' ')
-    cache = 'build/stage1/cache'
+    cache = BOOTSTRAP_CACHE
   end
   File.write(identity, config)
   Dir.mktmpdir('natalie-', bin_dir) do |directory|
@@ -1123,6 +1127,7 @@ def build_stage(output, *compiler, embedded: false, env: {})
 end
 
 file "build/libnat.#{SO_EXT}" => COMPILER_INPUTS do |t|
+  puts "Building #{t.name}"
   sh(
     { 'CC' => cc, 'NAT_CFLAGS' => extra_c_flags.join(' ') },
     RbConfig.ruby,
@@ -1130,7 +1135,7 @@ file "build/libnat.#{SO_EXT}" => COMPILER_INPUTS do |t|
     '--disable-gems',
     '-c',
     t.name,
-    '--build-dir=build/libnat',
+    "--build-dir=#{BOOTSTRAP_CACHE}",
     '--compilation-type=shared-object',
     'lib/libnat_api.rb',
   )
@@ -1207,6 +1212,7 @@ file GEM_CLI =>
 end
 
 def build_gem_command(output, name, *options, env: {})
+  puts "Building #{output}"
   Dir.mktmpdir("#{name}-cli-", 'build') do |directory|
     temporary = File.join(directory, File.basename(output))
     sh(
@@ -1225,7 +1231,7 @@ def build_gem_command(output, name, *options, env: {})
       '-I',
       'build/rubygems/lib',
       *options,
-      "--build-dir=build/#{name}-cli",
+      "--build-dir=#{BOOTSTRAP_CACHE}",
       '-c',
       temporary,
       "exe/natalie-#{name}.rb",
@@ -1247,6 +1253,7 @@ file 'build/natalie-gem-resolve' =>
 end
 
 def build_gem_resolver(output, env: {})
+  puts "Building #{output}"
   Dir.mktmpdir('gem-resolver-', 'build') do |directory|
     temporary = File.join(directory, 'natalie-gem-resolve')
     sh(
@@ -1254,7 +1261,7 @@ def build_gem_resolver(output, env: {})
       RbConfig.ruby,
       MRI_COMPILER,
       '--disable-gems',
-      '--build-dir=build/gem-resolver',
+      "--build-dir=#{BOOTSTRAP_CACHE}",
       '--build-quietly',
       '-c',
       temporary,

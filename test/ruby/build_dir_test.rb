@@ -319,7 +319,10 @@ class BuildDirTest < Minitest::Test
       assert_equal 2, objects.size # dependency.rb and runtime_eval.rb
       objects.each { |path| File.utime(Time.at(1), Time.at(1), path) }
 
-      assert_equal "43\n", run_ok(cache, second)
+      stdout, stderr, status = Open3.capture3(NAT_BINARY, "--build-dir=#{cache}", second, chdir: dir)
+      assert status.success?, stderr
+      assert_equal ["compiled: second.rb\n"], stdout.lines.grep(/^compiled:/)
+      assert_equal "43\n", stdout.lines.last
       assert_equal objects, Dir[File.join(cache, 'llvm_units', '*.o')]
       objects.each { |path| assert_equal Time.at(1), File.mtime(path) }
 
