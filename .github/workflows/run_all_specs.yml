@@ -12,13 +12,51 @@ env:
   BUNDLE_WITH: run_all_specs
 
 jobs:
-  specs:
+  revision:
     runs-on: ubuntu-22.04
+    outputs:
+      sha: ${{ steps.spec.outputs.sha }}
+    steps:
+      - id: spec
+        shell: bash
+        run: |
+          sha=$(git ls-remote --exit-code https://github.com/ruby/spec HEAD | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  specs:
+    needs: revision
+    runs-on: ubuntu-22.04
+    strategy:
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           submodules: true
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix develop -c env CC=clang rake stage2 test_all_ruby_spec_nightly
+        env:
+          RUBY_SPEC_SHA: ${{ needs.revision.outputs.sha }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ strategy.job-total }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nightly-${{ matrix.shard }}
+          path: nightly-${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: specs
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: nightly-*
+          merge-multiple: true
+          path: reports
+      - run: ruby spec/support/nightly_ruby_spec_report.rb reports/nightly-*.json
         env:
           STATS_API_SECRET: ${{ secrets.STATS_API_SECRET }}

@@ -173,14 +173,17 @@ task test_all_ruby_spec_nightly: :build_test_compiler do
   end
 
   sh <<~END
+    set -e
     gem install concurrent-ruby --no-document
     git clone https://github.com/ruby/spec /tmp/ruby_spec
+    if [ -n "$RUBY_SPEC_SHA" ]; then git -C /tmp/ruby_spec checkout --detach "$RUBY_SPEC_SHA"; fi
     mv spec/support spec/spec_helper.rb /tmp/ruby_spec
     rm -rf spec
     mv /tmp/ruby_spec spec
   END
 
   sh({ 'NAT_BINARY' => test_compiler }, 'ruby spec/support/nightly_ruby_spec_runner.rb')
+  sh 'ruby spec/support/nightly_ruby_spec_report.rb nightly-0.json' unless ENV['SHARD_COUNT']
 end
 
 task test_perf: %i[build_release build_test_compiler] do

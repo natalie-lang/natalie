@@ -7,88 +7,31 @@ require 'concurrent'
 require 'yaml'
 require 'json'
 require 'tempfile'
-require 'uri'
-require 'net/http'
 require_relative '../../test/support/nat_binary'
 
 WAIT_TIMEOUT = 180
 
-unless ENV['STATS_API_SECRET'].to_s.size > 0
-  puts 'No STATS_API_SECRET set, aborting.'
-  exit 1
-end
+index = Integer(ENV.fetch('SHARD_INDEX', '0'))
+count = Integer(ENV.fetch('SHARD_COUNT', '1'))
+abort 'Invalid shard' unless (0...count).cover?(index)
+
+specs = Dir['spec/**/*_spec.rb'].sort
+paths = specs.each_with_index.filter_map { |path, i| path if i % count == index }
+puts "Running #{paths.size} specs on shard #{index + 1} of #{count}"
 
 pool = Concurrent::ThreadPoolExecutor.new(
   max_threads: 4,
   max_queue: 0 # unbounded work queue
 )
-success_count = 0
-failure_count = 0
-error_count = 0
-compile_errors = 0
-crashed_count = 0
-timed_out_count = 0
-details = {}
-
-specs = 'spec/**/*_spec.rb'
-
-def recursive_sort(hash)
-  hash.keys.sort.reduce({}) do |seed, key|
-    seed[key] = hash[key]
-    if seed[key].is_a?(Hash)
-      seed[key] = recursive_sort(seed[key])
-    end
-    seed
-  end
-end
-
-def send_stats(stats)
-  uri = URI('https://natalie-lang.org/stats')
-  https = Net::HTTP.new(uri.host, uri.port)
-  https.use_ssl = true
-  request = Net::HTTP::Post.new(uri)
-  form = { 'secret' => ENV.fetch('STATS_API_SECRET') }
-  form['stats'] = stats.to_json if stats
-  request.set_form(form, 'multipart/form-data')
-  https.request(request)
-end
-
-puts 'Testing stats server before run...'
-response = send_stats(nil)
-if response.code == '400' && response.body == 'missing "stats" param'
-  puts 'Server responded as expected.'
-else
-  puts 'Server did not respond as expected. I expected to see a 400 error about missing stats.'
-  p(status: response.code, body: response.body)
-  exit 1
-end
-
-puts "Start running specs #{specs}"
-
-Dir[specs].each do |path|
-  pool.post {
+futures = {}
+paths.each do |path|
+  futures[path] = Concurrent::Future.execute(executor: pool) do
     binary_name = path[..-4]
-
-    splitted_path = path.split('/')
-    current = details
-    splitted_path.each do |part|
-      current = current[part] ||= {}
-    end
-
-    current.merge!(
-      compiled: false,
-      timeouted: false,
-      crashed: false,
-      success: 0,
-      failures: 0,
-      errors: 0,
-      error_messages: []
-    )
+    current = { compiled: false, timeouted: false, crashed: false, success: 0, failures: 0, errors: 0, error_messages: [] }
 
     Tempfile.create('natalie-spec-stderr') do |stderr|
       Tempfile.create('natalie-spec-yaml') do |report|
-        unless system(NAT_BINARY, '-Itest/support', '-rspec', '-c', binary_name, path, err: stderr)
-          compile_errors += 1
+        unless system(NAT_BINARY, '-Itest/support', '-rspec', '--defer-runtime-eval-errors', '-c', binary_name, path, err: stderr)
           current[:error_messages] = [File.read(stderr.path)]
           puts "Spec #{path} could not be compiled"
           next
@@ -103,7 +46,6 @@ Dir[specs].each do |path|
             if Process.clock_gettime(Process::CLOCK_MONOTONIC) >= deadline
               puts "Spec #{path} timed out (after #{WAIT_TIMEOUT} seconds)"
               current[:timeouted] = true
-              timed_out_count += 1
               begin
                 Process.kill('KILL', -pid)
               rescue Errno::ESRCH
@@ -125,42 +67,22 @@ Dir[specs].each do |path|
               errors: yaml["errors"],
               error_messages: yaml["exceptions"] || []
             )
-            success_count += current[:success]
-            failure_count += current[:failures]
-            error_count += current[:errors]
             puts "Ran spec #{path}"
           else
             puts "Spec #{path} crashed"
             current[:crashed] = true
             current[:error_messages] = [File.read(stderr.path)]
-            crashed_count += 1
           end
         ensure
           File.unlink(binary_name)
         end
       end
     end
-  }
+    current
+  end
 end
 pool.shutdown
 pool.wait_for_termination
+results = futures.transform_values(&:value!)
 
-stats = {
-  "Successful Examples" => success_count,
-  "Failed Examples" => failure_count,
-  "Errored Examples" => error_count,
-  "Compile Errors" => compile_errors,
-  "Crashes" => crashed_count,
-  "Timeouts" => timed_out_count,
-  "Details" => recursive_sort(details)
-}
-p stats.reject { |k, _| k == "Details" }
-
-response = send_stats(stats)
-if response.code == '201' && response.body.strip == 'ok'
-  puts 'Stats accepted by server.'
-else
-  puts 'Server did not respond as expected. I expected to see a 201 and an "ok" body.'
-  p(status: response.code, body: response.body)
-  exit 1
-end
+File.write("nightly-#{index}.json", JSON.generate(specs: specs, results: results))
