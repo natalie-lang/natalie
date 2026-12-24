@@ -53,7 +53,7 @@ task :clean do
   rm_rf 'build/generated'
   rm_rf 'build/libnatalie_base.a'
   rm_rf 'build/libnatalie_rust_support.a'
-  rm_rf "build/libnatalie_base.#{DL_EXT}"
+  rm_rf "build/libnatalie_base.#{SO_EXT}"
   rm_rf 'build/libnat'
   rm_rf 'build/stdlib'
   rm_rf 'build/rubygems'
@@ -840,7 +840,7 @@ task libnatalie: [
        :ruby_objects,
        :special_objects,
        'build/libnatalie.a',
-       "build/libnatalie_base.#{DL_EXT}",
+       "build/libnatalie_base.#{SO_EXT}",
        :write_compile_database,
      ]
 
@@ -914,9 +914,11 @@ file 'build/libnatalie_base.a' => OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUP
   mv archive, t.name
 end
 
-file "build/libnatalie_base.#{DL_EXT}" =>
+file "build/libnatalie_base.#{SO_EXT}" =>
        OBJECT_FILES + HEADERS + ['Rakefile', RUST_SUPPORT_ARCHIVE, 'build/onigmo/lib/libonigmo.a'] do |t|
-  sh "#{cc} #{shared_c_link_flags.join(' ')} -fPIC -o #{t.name} " \
+  flags = shared_c_link_flags
+  flags = [*flags, "-Wl,-install_name,@rpath/#{File.basename(t.name)}"] if RUBY_PLATFORM.include?('darwin')
+  sh "#{cc} #{flags.join(' ')} -fPIC -o #{t.name} " \
        "#{OBJECT_FILES} #{RUST_SUPPORT_ARCHIVE} build/onigmo/lib/libonigmo.a -lm"
 end
 
@@ -1055,7 +1057,7 @@ def package_images
     'bin/natalie-gem' => GEM_CLI,
     'build/natalie-gem-resolve' => 'build/natalie-gem-resolve',
     "build/libnat.#{SO_EXT}" => "build/libnat.#{SO_EXT}",
-    "build/libnatalie_base.#{DL_EXT}" => "build/libnatalie_base.#{DL_EXT}",
+    "build/libnatalie_base.#{SO_EXT}" => "build/libnatalie_base.#{SO_EXT}",
   }
   return images unless RUBY_PLATFORM.include?('linux')
 

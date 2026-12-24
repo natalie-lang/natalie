@@ -5,7 +5,7 @@ require 'natalie/layout'
 require 'pp'
 require 'tempfile'
 
-unless defined?(NATALIE_EMBEDDED_LLVM)
+unless defined?(Natalie::CLI)
   LIBNAT_PATH = File.join(Natalie::Layout::BUILD_DIR, "libnat.#{RbConfig::CONFIG['SOEXT']}")
 
   unless File.exist?(LIBNAT_PATH)
@@ -215,7 +215,7 @@ def Natalie.run_repl(options = {})
 end
 
 GC.disable
-unless defined?(NATALIE_EMBEDDED_LLVM)
+unless defined?(Natalie::CLI)
   LibNat.init
   Natalie.run_repl
 end

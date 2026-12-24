@@ -26,8 +26,10 @@ optimization passes into the compiler. Set `LLVM_CONFIG` to the matching
 static archives and the development libraries listed by `--link-static
 --system-libs`. The installed compiler resolves its LLVM C API through
 `FFI::Library::CURRENT_PROCESS`. An explicit `NAT_LLVM_LIBRARY` still wins.
-The Linux package runs the REPL inside the compiler so each snippet can
-use embedded LLVM and resolve the runtime symbols exported by the compiler.
+Installed Linux and macOS compilers run the REPL in process. On macOS,
+the package includes a shared LLVM library. The linker finds the shared
+runtime by its `SOEXT` suffix (`.dylib`), while Ruby extensions use
+`DLEXT` (`.bundle`).
 
 Use `NAT_CONFIG_CC` at build time to configure a default compiler driver.
 An explicit runtime `CC` takes precedence. The default is `cc`.

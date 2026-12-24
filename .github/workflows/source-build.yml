@@ -73,6 +73,13 @@ jobs:
           "$prefix/bin/natalie-bundle" check
           grep -q 'BUNDLED WITH' Gemfile.lock
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
+          if [[ $RUNNER_OS == macOS ]]; then
+            NAT_LD_FLAGS=-Wl,-t natalie --disable-gems -e 'puts 42' > link.log 2>&1
+            grep -F '/libnatalie_base.dylib' link.log
+            echo "REPL_VALUE = 40" > preload.rb
+            result=$(printf 'a = REPL_VALUE\na + 2\n' | natalie -I. -rpreload)
+            test "$result" = "$(printf '40\n42')"
+          fi
           natalie --disable-gems -e 'number = 40; code = "number + 2"; raise unless eval(code) == 42'
           echo "require 'natalie_install_probe/native'" > lib/natalie_install_probe.rb
           cat > ext/probe/extconf.rb <<'RUBY'

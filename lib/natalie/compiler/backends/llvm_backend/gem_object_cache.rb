@@ -112,7 +112,7 @@ module Natalie
               runtime =
                 %W[
                   #{NativeBuild::BUILD_DIR}/libnatalie.a
-                  #{NativeBuild::BUILD_DIR}/libnatalie_base.#{NativeBuild::DL_EXT}
+                  #{NativeBuild::BUILD_DIR}/libnatalie_base.#{NativeBuild::SO_EXT}
                 ].filter_map { |path| Digest::SHA256.hexdigest(File.binread(path)) if File.file?(path) }
               fingerprint = [NATALIE_COMPILER_FINGERPRINT, @build, runtime, @native_key.call]
               "v1-#{Digest::SHA256.hexdigest(Marshal.dump(fingerprint))}"

@@ -196,8 +196,8 @@ class Natalie::CLI
 
   def run
     load_code
-    if @repl && defined?(NATALIE_EMBEDDED_LLVM)
-      # Keep the REPL in the process that owns the LLVM symbols.
+    if @repl && Natalie::Layout::PREFIX
+      # Reuse the installed compiler and its LLVM bindings in the REPL.
       require_relative 'repl'
       $VERBOSE = options[:warnings] if options.key?(:warnings)
       Natalie.run_repl(options)
