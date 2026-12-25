@@ -1050,8 +1050,7 @@ file 'build/rubygems-cache/manifest.json' => [
         'NAT_GEMSPEC_COMPILER' => File.expand_path(STAGE1_COMPILER),
       },
       STAGE1_COMPILER,
-      "--precompile-rubygems=#{File.join(directory, 'objects')}",
-      '--build-quietly',
+      "--precompile-rubygems=#{BOOTSTRAP_CACHE}/rubygems",
     )
   end
 end
