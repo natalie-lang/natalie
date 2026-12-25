@@ -41,7 +41,7 @@ Linenoise.load_history(HISTORY_PATH)
 
 Linenoise.highlight_callback =
   lambda do |input|
-    tokens = Natalie::Parser.new(input, '(repl)').tokenize.value.map(&:first)
+    tokens = Natalie::Parser.new(input, '(repl)').tokenize.value
     highlighted = ''
     offset = 0
 
@@ -123,7 +123,7 @@ def Natalie.run_repl(options = {})
 
   Linenoise.completion_callback =
     lambda do |input|
-      tokens = Natalie::Parser.new(input, '(repl)').tokenize.value.map(&:first)
+      tokens = Natalie::Parser.new(input, '(repl)').tokenize.value
       tokens.pop if tokens.last.type == :EOF
       token = tokens.last
       locals = vars.keys.map(&:to_s)
