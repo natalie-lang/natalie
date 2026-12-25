@@ -2,6 +2,12 @@ require_relative '../spec_helper'
 require 'tmpdir'
 
 describe 'Process' do
+  it 'rejects embedded null bytes in user and group names' do
+    name = "natalie-test-nonexistent\0suffix"
+    -> { Process.uid = name }.should raise_error(ArgumentError, 'string contains null byte')
+    -> { Process.gid = name }.should raise_error(ArgumentError, 'string contains null byte')
+  end
+
   describe '.spawn' do
     it 'appends both output streams to one file relative to the caller directory' do
       Dir.mktmpdir('natalie-spawn') do |directory|

@@ -49,21 +49,7 @@ fn zero_or_errno(env: crate::env::EnvRef, result: c_int) -> RubyResult<Value> {
 // A NUL-terminated copy of a String, rejecting embedded NUL bytes.
 fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
     let path = coerce_value(env, path, ValueConversion::String)?;
-    let pointer = path.to_bits() as *mut c_void;
-    let bytes_copy = crate::string_object::string_to_vec(pointer);
-    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
-    let mut copy = crate::byte_buffer::Bytes::new();
-    let mut index = 0;
-    while index < length {
-        let byte = bytes[index];
-        if byte == 0 {
-            crate::array_packer::argument_error_bytes::<()>(env, b"path name contains null byte")?;
-        }
-        copy.push(byte);
-        index = index.wrapping_add(1);
-    }
-    copy.push(0);
-    Ok(copy)
+    crate::ioutil::path_c_string(env, path)
 }
 
 fn open_handle(env: crate::env::EnvRef, directory: Value) -> RubyResult<*mut c_void> {

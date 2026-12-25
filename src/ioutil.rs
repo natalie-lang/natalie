@@ -397,6 +397,10 @@ extern "C" {
     fn open(path: *const core::ffi::c_char, flags: i32, ...) -> i32;
 }
 
+pub(crate) fn path_c_string(env: crate::env::EnvRef, path: Value) -> RubyResult<crate::byte_buffer::Bytes> {
+    crate::string_object::string_to_c_bytes(env, path, b"path name contains null byte")
+}
+
 // IO.read's keywords: [external_encoding, internal_encoding, readable, bom].
 crate::rust_call::rust_call!(nat_rust_io_read_options, |env, _, args| {
     let mut options = empty_options();
@@ -420,15 +424,7 @@ crate::rust_call::rust_call!(nat_rust_io_sysopen, |env, _, args| {
         coerce_value(env, args.get(2), ValueConversion::Integer)?.as_fixnum().unwrap_or(0) as u32
     };
     let path = crate::dir_object::path_argument(env, args.get(0))?;
-    let bytes_copy = string_bytes(path);
-    let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
-    let mut copy = crate::byte_buffer::Bytes::new();
-    let mut index: usize = 0;
-    while index < length {
-        copy.push(byte(bytes, index));
-        index = index.wrapping_add(1);
-    }
-    copy.push(0);
+    let copy = path_c_string(env, path)?;
     let fd = unsafe { open(copy.as_ptr().cast(), options.flags, permissions as core::ffi::c_uint) };
     if fd < 0 {
         let code = crate::sys::errno();

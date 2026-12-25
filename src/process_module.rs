@@ -592,8 +592,7 @@ fn seconds(time: &TimeValue) -> RubyResult<Value> {
 
 fn id_for_name(env: crate::env::EnvRef, name: Value, group: bool) -> RubyResult<Value> {
     let name = coerce_value(env, name, ValueConversion::String)?;
-    let mut copy = string_bytes(name);
-    copy.push(0);
+    let copy = crate::string_object::string_to_c_bytes(env, name, b"string contains null byte")?;
     let entry = unsafe {
         if group {
             getgrnam(copy.as_ptr().cast())

@@ -3,6 +3,7 @@
 use crate::{
     array_packer::pack_argument_error,
     byte_buffer::Bytes,
+    ioutil::path_c_string as c_path,
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
     RubyResult, Value,
@@ -124,10 +125,8 @@ extern "C" {
 }
 
 // Returns a new File::Stat, or the errno as an Integer.
-fn stat_path(path: Value, follow: bool) -> RubyResult<Value> {
-    let mut copy = Bytes::new();
-    copy.extend(&bytes_of(path.to_bits() as *mut c_void));
-    copy.push(0);
+fn stat_path(env: crate::env::EnvRef, path: Value, follow: bool) -> RubyResult<Value> {
+    let copy = c_path(env, path)?;
     let object = new_file_stat()?;
     let buffer = file_stat_buffer(object);
     let result = unsafe {
@@ -191,18 +190,6 @@ extern "C" {
     fn utimes(path: *const c_char, times: *const TimeValue) -> core::ffi::c_int;
     fn lutimes(path: *const c_char, times: *const TimeValue) -> core::ffi::c_int;
     fn free(address: *mut c_void);
-}
-
-// A NUL-terminated copy of a String argument.
-fn c_path(env: crate::env::EnvRef, path: Value) -> RubyResult<Bytes> {
-    let bytes = bytes_of(path.to_bits() as *mut c_void);
-    if bytes.contains(&0) {
-        pack_argument_error(env, b"string contains null byte")?;
-    }
-    let mut copy = Bytes::new();
-    copy.extend(&bytes);
-    copy.push(0);
-    Ok(copy)
 }
 
 fn integer(value: Value) -> i64 {
@@ -283,7 +270,7 @@ fn stat_object(env: crate::env::EnvRef, target: Value, follow: bool, quiet: bool
         };
     }
     let path = path_argument(env, target)?;
-    let result = stat_path(path, follow)?;
+    let result = stat_path(env, path, follow)?;
     match result.as_fixnum() {
         Some(_) if quiet => Ok(Value::NIL),
         Some(code) => raise_errno(env, Some(path), code),
@@ -590,9 +577,7 @@ crate::rust_method::rust_method!(nat_rust_file_stat_initialize, |env, object, ar
     if !crate::object::is_string(path) {
         return crate::implicit_conversion_error(env, path, c"String");
     }
-    let mut copy = Bytes::new();
-    copy.extend(&bytes_of(path.to_bits() as *mut c_void));
-    copy.push(0);
+    let copy = c_path(env, path)?;
     let buffer = file_stat_buffer(object);
     if unsafe { stat(copy.as_ptr().cast(), buffer) } != 0 {
         return crate::errors::raise_last_errno(env);

@@ -2,8 +2,31 @@ require_relative '../spec_helper'
 require_relative '../../spec/core/io/fixtures/classes'
 
 describe 'IO.popen' do
+  it 'rejects embedded null bytes in the mode' do
+    -> { IO.popen('true', "r\0suffix") {} }.should raise_error(ArgumentError, 'string contains null byte')
+  end
+
   it 'inherits the parent process group by default' do
     IO.popen('cat', 'w') { |io| Process.getpgid(io.pid).should == Process.getpgrp }
+  end
+end
+
+describe 'IO.sysopen' do
+  it 'rejects embedded null bytes in paths' do
+    -> { IO.open(IO.sysopen("#{__FILE__}\0suffix")) {} }.should raise_error(
+                 ArgumentError,
+                 'path name contains null byte',
+               )
+  end
+end
+
+describe 'IO#reopen' do
+  it 'rejects embedded null bytes in a coerced path' do
+    path = mock('path')
+    path.should_receive(:to_path).and_return("#{__FILE__}\0suffix")
+    File.open(__FILE__) do |io|
+      -> { io.reopen(path) }.should raise_error(ArgumentError, 'path name contains null byte')
+    end
   end
 end
 

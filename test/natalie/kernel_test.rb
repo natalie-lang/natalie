@@ -1,6 +1,12 @@
 require_relative '../spec_helper'
 
 describe 'Kernel' do
+  describe '#format' do
+    it 'preserves embedded null bytes in literal text around floating-point fields' do
+      format("a\0%.1f\0b", 1.0).should == "a\0" + "1.0\0b"
+    end
+  end
+
   describe '#system' do
     it 'passes spawn options through with exception: true without modifying the options' do
       options = { exception: true, chdir: __dir__ }.freeze
