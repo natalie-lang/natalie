@@ -236,10 +236,9 @@ fn read_once(
     nonblock: bool,
 ) -> RubyResult<Result<usize, c_int>> {
     let start = output.len();
-    let mut index = 0;
-    while index < count {
-        output.push(0);
-        index = index.wrapping_add(1);
+    output.extend_zeroed(count);
+    if output.failed {
+        return crate::errors::raise_no_memory();
     }
     let target = output.as_mut_ptr().wrapping_add(start);
     let result = if nonblock {
@@ -1771,7 +1770,7 @@ fn io_popen(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, keywords
     }
     let mode = if argc > 1 { coerce_value(env, args.get(1), ValueConversion::String)? } else { crate::format_start(c"r")? };
     let mut pid: c_int = -1;
-    let mode = path_c_string(mode);
+    let mode = crate::string_object::string_to_c_bytes(env, mode, b"string contains null byte")?;
     let fileptr = crate::process_module::popen(env, command, &mode, merge_stderr, &mut pid)?;
     let fd = unsafe { fileno(fileptr) };
     let io = send_with_arguments(env, receiver, c"new", &[Value::from_fixnum(fd as i64)])?;
@@ -2236,13 +2235,6 @@ rust_method!(nat_rust_io_wait_writable, |env, receiver, args, _, _| {
 const O_CREAT_FLAG: c_int = crate::ioutil::CREATE;
 const O_TRUNC_FLAG: c_int = crate::ioutil::TRUNCATE;
 
-fn path_c_string(path: Value) -> Bytes {
-    let mut copy = Bytes::new();
-    copy.extend(&string_bytes(path));
-    copy.push(0);
-    copy
-}
-
 // IO#reopen(path, mode = nil): reopens this stream's descriptor on a file.
 fn reopen_path(env: crate::env::EnvRef, receiver: Value, path: Value, mode: Option<Value>) -> RubyResult<Value> {
     let path = crate::dir_object::path_argument(env, path)?;
@@ -2269,7 +2261,7 @@ fn reopen_path(env: crate::env::EnvRef, receiver: Value, path: Value, mode: Opti
     } else {
         O_RDONLY | crate::ioutil::CLOSE_ON_EXEC
     };
-    let file = path_c_string(path);
+    let file = crate::ioutil::path_c_string(env, path)?;
     let new_fd = unsafe { open(file.as_ptr().cast(), flags, 0o666 as core::ffi::c_uint) };
     if new_fd < 0 {
         return raise_errno(env, errno());

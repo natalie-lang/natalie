@@ -3,6 +3,16 @@ require_relative '../support/runtime_test_helper'
 class RuntimeEvalTest < Minitest::Test
   include RuntimeTestHelper
 
+  def test_eval_library_loader_rejects_embedded_null_bytes
+    assert_program(<<~'CODE', "path name contains null byte\n")
+      begin
+        binding.send(:__run_eval, "/natalie-test-nonexistent.so\0suffix", false)
+      rescue ArgumentError => error
+        puts error.message
+      end
+    CODE
+  end
+
   def test_eval_dispatches_gem_to_the_dsl_receiver
     assert_program(<<~'CODE', "example\n")
       dsl = Object.new

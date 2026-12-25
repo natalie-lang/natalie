@@ -5528,6 +5528,28 @@ pub(crate) fn string_to_vec(string: *mut c_void) -> Vec<u8> {
     string_object(string).map_or_else(Vec::new, |s| s.read_buffer(<[u8]>::to_vec))
 }
 
+/// Copies a String for a C API that expects a NUL terminator.
+pub(crate) fn string_to_c_bytes(env: crate::env::EnvRef, string: Value, null_error: &[u8]) -> RubyResult<crate::byte_buffer::Bytes> {
+    let mut copy = crate::byte_buffer::Bytes::new();
+    let embedded_null = string_object(string.to_bits() as *mut c_void).is_some_and(|string| {
+        string.read_buffer(|bytes| {
+            if bytes.contains(&0) {
+                return true;
+            }
+            copy.extend(bytes);
+            false
+        })
+    });
+    if embedded_null {
+        return crate::array_packer::argument_error_bytes(env, null_error);
+    }
+    copy.push(0);
+    if copy.failed {
+        return crate::errors::raise_no_memory();
+    }
+    Ok(copy)
+}
+
 // Snapshot a subject into private storage before a potentially long
 // regexp search. The string may have shrunk since the size check.
 pub(crate) fn copy_subject(string: *mut c_void, output: &mut [u8]) -> usize {

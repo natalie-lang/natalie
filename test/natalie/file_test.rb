@@ -4,6 +4,14 @@ tmp_path = File.expand_path('../tmp', __dir__)
 Dir.mkdir(tmp_path) unless File.exist?(tmp_path)
 
 describe 'File' do
+  it 'rejects embedded null bytes in paths used for file metadata' do
+    path = "#{__FILE__}\0suffix"
+    %i[stat lstat exist? readable?].each do |method|
+      -> { File.public_send(method, path) }.should raise_error(ArgumentError, 'path name contains null byte')
+    end
+    -> { File::Stat.new(path) }.should raise_error(ArgumentError, 'path name contains null byte')
+  end
+
   it 'is an IO object' do
     f = File.new('test/support/file.txt')
     f.should be_kind_of(IO)
@@ -38,6 +46,10 @@ describe 'File' do
   end
 
   describe '.open' do
+    it 'rejects embedded null bytes in paths' do
+      -> { File.open("#{__FILE__}\0suffix") {} }.should raise_error(ArgumentError, 'path name contains null byte')
+    end
+
     it 'without a block it returns the File object' do
       path = File.expand_path('../tmp/file.txt', __dir__)
       file = File.open(path, 'w')

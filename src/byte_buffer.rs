@@ -42,6 +42,14 @@ impl Bytes {
         self.bytes.extend_from_slice(bytes);
     }
 
+    pub(crate) fn extend_zeroed(&mut self, count: usize) {
+        if self.failed || self.bytes.try_reserve(count).is_err() {
+            self.failed = true;
+            return;
+        }
+        self.bytes.resize(self.bytes.len().wrapping_add(count), 0);
+    }
+
     pub(crate) fn as_ptr(&self) -> *const u8 {
         self.bytes.as_ptr()
     }

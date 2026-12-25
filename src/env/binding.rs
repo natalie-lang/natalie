@@ -273,8 +273,7 @@ crate::rust_method::rust_method!(nat_rust_binding_run, |env, binding, args, _, _
         fn dlerror() -> *const c_char;
     }
     let path = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::String)?;
-    let mut bytes = crate::string_object::string_to_vec(path.to_bits() as *mut c_void);
-    bytes.push(0);
+    let bytes = crate::ioutil::path_c_string(env, path)?;
     let handle = unsafe { dlopen(bytes.as_ptr().cast(), 2) }; // RTLD_NOW
     let entry = if handle.is_null() { null_mut() } else { unsafe { dlsym(handle, c"nat_eval_binding".as_ptr()) } };
     if entry.is_null() {
