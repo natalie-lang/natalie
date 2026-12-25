@@ -1359,12 +1359,18 @@ file 'build/libprism.a' => ["build/prism/ext/prism/prism.#{DL_EXT}"] do
   cp "#{build_dir}/build/libprism.#{SO_EXT}", File.expand_path('build', __dir__)
 end
 
-file "build/prism/ext/prism/prism.#{DL_EXT}" => Rake::FileList['ext/prism/**/*.{h,c,rb}'] do
+file "build/prism/ext/prism/prism.#{DL_EXT}" =>
+       Rake::FileList[
+         'ext/prism/**/*.{h,c,rb}',
+         'ext/prism/templates/lib/prism/serialize.rb.erb',
+         'ext/prism-patches/fast-string-io.patch'
+       ] do
   build_dir = File.expand_path('build/prism', __dir__)
 
   mkdir_p File.dirname(build_dir)
   rm_rf build_dir
   cp_r 'ext/prism', build_dir
+  sh 'patch', '-d', build_dir, '-p1', '-i', File.expand_path('ext/prism-patches/fast-string-io.patch')
 
   sh <<-SH
     cd #{build_dir} && \
