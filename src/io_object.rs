@@ -236,10 +236,9 @@ fn read_once(
     nonblock: bool,
 ) -> RubyResult<Result<usize, c_int>> {
     let start = output.len();
-    let mut index = 0;
-    while index < count {
-        output.push(0);
-        index = index.wrapping_add(1);
+    output.extend_zeroed(count);
+    if output.failed {
+        return crate::errors::raise_no_memory();
     }
     let target = output.as_mut_ptr().wrapping_add(start);
     let result = if nonblock {
