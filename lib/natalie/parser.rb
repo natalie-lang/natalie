@@ -47,6 +47,9 @@ end
 
 module Natalie
   class Parser
+    # Match Natalie's Ruby syntax regardless of the host Ruby version.
+    SYNTAX_VERSION = '4.0'.freeze
+
     class ParseError < StandardError
     end
 
@@ -58,11 +61,11 @@ module Natalie
     end
 
     def tokenize
-      Prism.lex(@code_str)
+      Prism.lex(@code_str, version: SYNTAX_VERSION)
     end
 
     def result
-      @result ||= Prism.parse(@code_str, filepath: @path, scopes: [@locals], line: @line)
+      @result ||= Prism.parse(@code_str, filepath: @path, scopes: [@locals], line: @line, version: SYNTAX_VERSION)
     end
 
     def source = result.source
