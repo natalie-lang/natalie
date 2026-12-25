@@ -31,11 +31,9 @@ module LibRubyParser
   extend FFI::Library
   ffi_lib PRISM_LIBRARY_PATH
   attach_function :pm_version, [], :pointer
-  attach_function :pm_buffer_init, [:pointer], :bool
+  attach_function :pm_buffer_new, [], :pointer
   attach_function :pm_buffer_free, [:pointer], :void
-  attach_function :pm_buffer_value, [:pointer], :pointer
   attach_function :pm_buffer_length, [:pointer], :size_t
-  attach_function :pm_string_sizeof, [], :size_t
 end
 
 describe 'FFI' do
@@ -124,20 +122,16 @@ describe 'FFI' do
     version = LibRubyParser.pm_version
     version.address.should be_an_instance_of(Integer)
     version.read_string.should =~ /^\d+\.\d+\.\d+$/
-
-    sizeof = LibRubyParser.pm_string_sizeof
-    sizeof.should be_an_instance_of(Integer)
-    sizeof.should == 24 # could be different on another architecture I guess
   end
 
-  it 'can allocate a pointer, pass it as an argument, and free it later' do
-    pointer = FFI::MemoryPointer.new(24)
+  it 'can pass a pointer returned by a native function back to the library' do
+    buffer = LibRubyParser.pm_buffer_new
+    buffer.should_not.null?
 
     begin
-      LibRubyParser.pm_buffer_init(pointer).should == true
+      LibRubyParser.pm_buffer_length(buffer).should == 0
     ensure
-      LibRubyParser.pm_buffer_free(pointer)
-      pointer.free
+      LibRubyParser.pm_buffer_free(buffer)
     end
   end
 
