@@ -372,3 +372,9 @@ describe 'File' do
     end
   end
 end
+
+describe 'File.expand_path' do
+  it 'rejects a null byte in a tilde username' do
+    -> { File.expand_path("~root\0suffix") }.should raise_error(ArgumentError)
+  end
+end

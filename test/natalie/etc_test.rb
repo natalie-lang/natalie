@@ -22,3 +22,10 @@ describe 'Etc.systmpdir' do
     end
   end
 end
+
+describe 'Etc name lookups' do
+  it 'rejects embedded null bytes before looking up users or groups' do
+    -> { Etc.getpwnam("root\0suffix") }.should raise_error(ArgumentError, 'string contains null byte')
+    -> { Etc.getgrnam("root\0suffix") }.should raise_error(ArgumentError, 'string contains null byte')
+  end
+end

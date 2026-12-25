@@ -104,3 +104,9 @@ describe '__dir__' do
     __dir__.should =~ %r{test/natalie$}
   end
 end
+
+describe 'Dir.home' do
+  it 'rejects a username containing a null byte' do
+    -> { Dir.home("root\0suffix") }.should raise_error(ArgumentError, 'string contains null byte')
+  end
+end

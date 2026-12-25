@@ -71,7 +71,13 @@ fn string_argument(env: crate::env::EnvRef, value: Value) -> RubyResult<alloc::v
     if !crate::object::is_string(value) {
         crate::implicit_conversion_error(env, value, c"String")?;
     }
-    let mut copy = crate::string_object::string_to_vec(value.to_bits() as *mut c_void);
+    lookup_name(env, crate::string_object::string_to_vec(value.to_bits() as *mut c_void))
+}
+
+fn lookup_name(env: crate::env::EnvRef, mut copy: alloc::vec::Vec<u8>) -> RubyResult<alloc::vec::Vec<u8>> {
+    if copy.contains(&0) {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"string contains null byte");
+    }
     copy.push(0);
     Ok(copy)
 }
@@ -275,7 +281,7 @@ rust_call!(nat_rust_etc_uname, |env, _, _| {
 });
 
 /// Copy the home directory before another lookup can reuse libc's storage.
-pub(crate) fn home_directory(user: &[u8]) -> Option<alloc::vec::Vec<u8>> {
+pub(crate) fn home_directory(env: crate::env::EnvRef, user: &[u8]) -> RubyResult<Option<alloc::vec::Vec<u8>>> {
     let _lock = crate::gc::GcLock::new();
     let mut entry = empty_passwd();
     let directory = if user.is_empty() {
@@ -288,15 +294,14 @@ pub(crate) fn home_directory(user: &[u8]) -> Option<alloc::vec::Vec<u8>> {
             c"~".as_ptr()
         }
     } else {
-        let mut name = user.to_vec();
-        name.push(0);
+        let name = lookup_name(env, user.to_vec())?;
         if unsafe { nat_etc_getpwnam(name.as_ptr().cast(), &mut entry) } == 0 {
-            return None;
+            return Ok(None);
         }
         entry.dir
     };
     if directory.is_null() {
-        return None;
+        return Ok(None);
     }
-    Some(unsafe { core::ffi::CStr::from_ptr(directory) }.to_bytes().to_vec())
+    Ok(Some(unsafe { core::ffi::CStr::from_ptr(directory) }.to_bytes().to_vec()))
 }
