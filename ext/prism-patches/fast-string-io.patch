@@ -1,8 +1,13 @@
 --- a/templates/lib/prism/serialize.rb.erb
 +++ b/templates/lib/prism/serialize.rb.erb
-@@ -250,5 +250,5 @@
+@@ -246,9 +246,9 @@
+           end
+       end
+     end
+-
 -    if RUBY_ENGINE == "truffleruby"
 -      # StringIO is synchronized and that adds a high overhead on TruffleRuby.
++
 +    if RUBY_ENGINE == "truffleruby" || RUBY_ENGINE == "natalie"
 +      # Avoid synchronizing StringIO on every byte of the serialized AST.
        # @rbs skip
