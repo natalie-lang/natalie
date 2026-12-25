@@ -139,6 +139,9 @@ pub(crate) fn nat_rust_profiler_dump() {
     path.extend(b".json");
     let display_length = path.len();
     path.push(0);
+    if path.failed {
+        return;
+    }
 
     let pid = i64::from(crate::sys::getpid());
     let mut json = Bytes::new();
