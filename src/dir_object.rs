@@ -184,7 +184,7 @@ fn operate(env: crate::env::EnvRef, receiver: Value, operation: DirOperation, fi
         Home => {
             let name_copy =
                 if first.is_nil() { alloc::vec::Vec::new() } else { crate::string_object::string_to_vec(first.to_bits() as *mut c_void) };
-            let Some(home) = crate::etc_module::home_directory(&name_copy) else { return Ok(Value::NIL) };
+            let Some(home) = crate::etc_module::home_directory(env, &name_copy)? else { return Ok(Value::NIL) };
             string_from_slice(&home, utf8_encoding())
         }
     }

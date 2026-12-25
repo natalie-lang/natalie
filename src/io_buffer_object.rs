@@ -366,7 +366,8 @@ fn type_extends_beyond(env: crate::env::EnvRef, offset: usize, size: usize) -> R
     top_level_error(env, c"ArgumentError", message)
 }
 
-fn get_string(buffer: Value, offset: usize, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
+fn get_string(env: crate::env::EnvRef, buffer: Value, offset: usize, length: usize, encoding: *mut c_void) -> RubyResult<Value> {
+    assert_valid(env, buffer)?;
     let state = state_of(buffer);
     if state.base.is_null() || length == 0 {
         return string_from_slice(&[], encoding);
@@ -590,9 +591,8 @@ fn buffer_slice(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: K
     Ok(target)
 }
 
-fn buffer_to_s(_: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
-    let state = state_of(receiver);
-    get_string(receiver, 0, if state.base.is_null() { 0 } else { state.size }, nat_rust_binary_encoding())
+fn buffer_to_s(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    get_string(env, receiver, 0, state_of(receiver).size, nat_rust_binary_encoding())
 }
 
 fn buffer_get_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
@@ -607,7 +607,7 @@ fn buffer_get_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs,
         let class = crate::top_level_constant(env, c"Encoding")?;
         send(env, class, c"find", &[args.get(2)])?.to_bits() as *mut c_void
     };
-    get_string(receiver, offset, length, encoding)
+    get_string(env, receiver, offset, length, encoding)
 }
 
 fn buffer_set_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
@@ -637,7 +637,7 @@ fn get_value(env: crate::env::EnvRef, receiver: Value, name: Value, offset: Valu
     if offset.wrapping_add(width) > size {
         return type_extends_beyond(env, offset, size);
     }
-    let bytes = get_string(receiver, offset, width, nat_rust_binary_encoding())?;
+    let bytes = get_string(env, receiver, offset, width, nat_rust_binary_encoding())?;
     send(env, bytes, c"unpack1", &[text(directive)?])
 }
 

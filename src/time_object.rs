@@ -961,6 +961,9 @@ fn format_time(
     }
     let format_length = normalized.len();
     normalized.push(0);
+    if normalized.failed {
+        return crate::errors::raise_no_memory();
+    }
     let mut size: usize = 128;
     loop {
         let mut output = Bytes::new();
@@ -969,7 +972,10 @@ fn format_time(
             output.push(0);
             filled = filled.wrapping_add(1);
         }
-        let written = unsafe { strftime(output.as_mut_ptr().cast(), size, normalized.as_ptr().cast(), time) };
+        if output.failed {
+            return crate::errors::raise_no_memory();
+        }
+        let written = unsafe { strftime(output.as_mut_ptr().cast(), output.len(), normalized.as_ptr().cast(), time) };
         if written > 0 || format_length == 0 || size > 65536 {
             return crate::string_object::string_from_slice(&output[..written], encoding);
         }

@@ -40,7 +40,7 @@ fn push_expanded_tilde(env: crate::env::EnvRef, output: &mut Bytes, path: &[u8])
     }
     let user_length = path[1..].iter().take_while(|&&byte| byte != b'/').count();
     let user = &path[1..1usize.wrapping_add(user_length)];
-    let Some(home) = crate::etc_module::home_directory(user) else {
+    let Some(home) = crate::etc_module::home_directory(env, user)? else {
         let mut message = Bytes::new();
         message.extend(b"user ");
         message.extend(user);
