@@ -312,7 +312,6 @@ module Natalie
       end
 
       def link_objects(objects)
-        puts 'linking...' if @compiler.build_dir && !@compiler.build_quietly?
         NativeBuild::Linker.new(
           in_paths: objects + extension_objects,
           out_path: @compiler.out_path,
@@ -320,7 +319,7 @@ module Natalie
           compiler_context: @compiler_context,
           keep_inputs: true,
         ).link
-        puts 'done' if @compiler.build_dir && !@compiler.build_quietly?
+        puts "linked: #{@compiler.out_path}" if @compiler.build_dir && !@compiler.build_quietly?
       end
 
       def library?

@@ -69,26 +69,9 @@ module Natalie
       end
 
       def fetch_block(until_instruction: EndInstruction, expected_label: nil)
-        instructions = []
-
-        instruction = nil
-        loop do
-          raise 'ran out of instructions' if @ip >= @instructions.size
-
-          instruction = @instructions[@ip]
-          @ip += 1
-
-          instructions << instruction
-          break if instruction.is_a?(until_instruction)
-
-          instructions += fetch_block(expected_label: instruction.class.label) if instruction.has_body?
-        end
-
-        unless expected_label.nil? || instruction.matching_label == expected_label
-          raise "unexpected instruction (expected: #{expected_label}, actual: #{instruction.matching_label})"
-        end
-
-        instructions
+        start = @ip
+        skip_block(until_instruction, expected_label)
+        @instructions[start, @ip - start]
       end
 
       def find_previous(instruction_class)
@@ -97,6 +80,25 @@ module Natalie
           return @instructions[ip] if @instructions[ip].is_a?(instruction_class)
           ip -= 1
         end
+      end
+
+      private
+
+      # Scan nested bodies without copying them into intermediate arrays.
+      def skip_block(until_instruction, expected_label)
+        while @ip < @instructions.size
+          instruction = @instructions[@ip]
+          @ip += 1
+          if instruction.is_a?(until_instruction)
+            unless expected_label.nil? || instruction.matching_label == expected_label
+              raise "unexpected instruction (expected: #{expected_label}, actual: #{instruction.matching_label})"
+            end
+            return
+          end
+
+          skip_block(EndInstruction, instruction.class.label) if instruction.has_body?
+        end
+        raise 'ran out of instructions'
       end
     end
   end
