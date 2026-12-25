@@ -241,6 +241,10 @@ describe 'Time' do
   end
 
   describe '#strftime' do
+    it 'grows the output buffer for long formats' do
+      time.strftime('%Y' * 200).should == '1985' * 200
+    end
+
     it 'returns a string' do
       time.strftime('%Y-%m-%d %H:%M:%S').should == '1985-04-12 23:20:50'
     end
