@@ -43,7 +43,6 @@ const DEAD: u8 = 3;
 const DEAD_BY_EXCEPTION: u8 = 4;
 
 extern "C" {
-    fn strlen(text: *const c_char) -> usize;
     fn pthread_self() -> usize;
     fn nat_thread_adjust_priority(target: usize, delta: c_int) -> c_int;
 }
@@ -126,8 +125,7 @@ fn thread_to_s(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
         let file = state.file;
         let line = state.line;
         push(crate::format_start(c" ")?)?;
-        let length = unsafe { strlen(file) };
-        let name = unsafe { crate::string_object::string_from_bytes(file.cast(), length, crate::string_object::utf8_encoding()) }?;
+        let name = unsafe { crate::ext::string_from_c_ptr(file) }?;
         push(name)?;
         push(crate::format_start(c":")?)?;
         push(send_with_arguments(env, Value::from_fixnum(line as i64), c"to_s", &[])?)?;

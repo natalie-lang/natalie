@@ -24,10 +24,6 @@ struct FiberAttributes {
     blocking: bool,
 }
 
-extern "C" {
-    fn strlen(text: *const c_char) -> usize;
-}
-
 const TERMINATED: u8 = 3;
 
 fn attributes(fiber: Value) -> FiberAttributes {
@@ -230,7 +226,7 @@ fn description(env: crate::env::EnvRef, fiber: Value) -> RubyResult<Value> {
     if !state.file.is_null() && state.line != 0 {
         let (file, line) = (state.file, state.line);
         push(crate::format_start(c" ")?)?;
-        let name = unsafe { crate::string_object::string_from_bytes(file.cast(), strlen(file), crate::string_object::utf8_encoding()) }?;
+        let name = unsafe { crate::ext::string_from_c_ptr(file) }?;
         push(name)?;
         push(crate::format_start(c":")?)?;
         push(send_with_arguments(env, Value::from_fixnum(line as i64), c"to_s", &[])?)?;

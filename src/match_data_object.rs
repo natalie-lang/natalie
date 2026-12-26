@@ -318,36 +318,28 @@ fn nat_rust_match_symbolize_key(env: crate::env::EnvRef, key: Value) -> RubyResu
 // The group number for a capture name, or u64::MAX when there's no such
 // group and missing_ok is set.
 fn nat_rust_lookup_capture_name(env: crate::env::EnvRef, matched: *const c_void, name: Value, missing_ok: bool) -> RubyResult<u64> {
-    let outcome = (|| {
-        let kind = crate::object::type_of(name);
-        let name_copy;
-        let (bytes, length) = if kind == crate::object::STRING {
-            name_copy = crate::string_object::string_to_vec(name.to_bits() as *mut c_void);
-            (name_copy.as_ptr(), name_copy.len())
-        } else if kind == crate::object::SYMBOL {
-            let name = crate::symbol_object::SymbolRef::expect(name).name();
-            (name.as_ptr(), name.len())
-        } else {
-            return Ok(u64::MAX);
-        };
-        let state = unsafe { &*state_of(matched) };
-        let index = unsafe {
-            onig_name_to_backref_number(crate::regexp_object::regexp_engine(state.regexp), bytes, bytes.wrapping_add(length), state.region)
-        };
-        if index < 0 {
-            if !missing_ok {
-                use crate::errors::Part;
-                return crate::errors::raise(
-                    env,
-                    c"IndexError",
-                    &[Part::Text(b"undefined group name reference: "), Part::Text(unsafe { crate::encoding::raw_slice(bytes, length) })],
-                );
-            }
-            return Ok(u64::MAX);
+    let kind = crate::object::type_of(name);
+    let name_copy;
+    let bytes = if kind == crate::object::STRING {
+        name_copy = crate::string_object::string_to_vec(name.to_bits() as *mut c_void);
+        name_copy.as_slice()
+    } else if kind == crate::object::SYMBOL {
+        crate::symbol_object::SymbolRef::expect(name).name()
+    } else {
+        return Ok(u64::MAX);
+    };
+    let state = unsafe { &*state_of(matched) };
+    let range = bytes.as_ptr_range();
+    let index =
+        unsafe { onig_name_to_backref_number(crate::regexp_object::regexp_engine(state.regexp), range.start, range.end, state.region) };
+    if index < 0 {
+        if !missing_ok {
+            use crate::errors::Part;
+            return crate::errors::raise(env, c"IndexError", &[Part::Text(b"undefined group name reference: "), Part::Text(bytes)]);
         }
-        Ok(index as u64)
-    })();
-    outcome
+        return Ok(u64::MAX);
+    }
+    Ok(index as u64)
 }
 
 fn nat_rust_match_inspect(env: crate::env::EnvRef, matched: *const c_void) -> RubyResult<Value> {
