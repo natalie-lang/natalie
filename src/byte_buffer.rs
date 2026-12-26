@@ -1,10 +1,12 @@
 // A growable byte buffer allocated outside the Ruby heap.
 
-use alloc::vec::Vec;
+use alloc::{collections::TryReserveError, vec::Vec};
 
+pub(crate) type ByteResult<T> = Result<T, TryReserveError>;
+
+/// Growth returns an allocation error without changing the buffer on failure.
 pub(crate) struct Bytes {
     bytes: Vec<u8>,
-    pub(crate) failed: bool,
 }
 
 impl core::ops::Deref for Bytes {
@@ -23,31 +25,25 @@ impl core::ops::DerefMut for Bytes {
 
 impl Bytes {
     pub(crate) fn new() -> Self {
-        Self { bytes: Vec::new(), failed: false }
+        Self { bytes: Vec::new() }
     }
 
-    pub(crate) fn push(&mut self, byte: u8) {
-        if self.bytes.try_reserve(1).is_err() {
-            self.failed = true;
-            return;
-        }
+    pub(crate) fn push(&mut self, byte: u8) -> ByteResult<()> {
+        self.bytes.try_reserve(1)?;
         self.bytes.push(byte);
+        Ok(())
     }
 
-    pub(crate) fn extend(&mut self, bytes: &[u8]) {
-        if self.bytes.try_reserve(bytes.len()).is_err() {
-            self.failed = true;
-            return;
-        }
+    pub(crate) fn extend(&mut self, bytes: &[u8]) -> ByteResult<()> {
+        self.bytes.try_reserve(bytes.len())?;
         self.bytes.extend_from_slice(bytes);
+        Ok(())
     }
 
-    pub(crate) fn extend_zeroed(&mut self, count: usize) {
-        if self.failed || self.bytes.try_reserve(count).is_err() {
-            self.failed = true;
-            return;
-        }
+    pub(crate) fn extend_zeroed(&mut self, count: usize) -> ByteResult<()> {
+        self.bytes.try_reserve(count)?;
         self.bytes.resize(self.bytes.len().wrapping_add(count), 0);
+        Ok(())
     }
 
     pub(crate) fn as_ptr(&self) -> *const u8 {
@@ -70,12 +66,10 @@ impl Bytes {
         self.bytes.pop().unwrap_or(0)
     }
 
-    pub(crate) fn insert(&mut self, at: usize, byte: u8) {
-        if self.bytes.try_reserve(1).is_err() {
-            self.failed = true;
-            return;
-        }
+    pub(crate) fn insert(&mut self, at: usize, byte: u8) -> ByteResult<()> {
+        self.bytes.try_reserve(1)?;
         self.bytes.insert(at.min(self.bytes.len()), byte);
+        Ok(())
     }
 
     pub(crate) fn reverse_from(&mut self, start: usize) {

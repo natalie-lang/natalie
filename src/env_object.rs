@@ -4,7 +4,7 @@
 use crate::object::Gc;
 use crate::{
     array_object::{array_pair, ArrayObject},
-    byte_buffer::Bytes,
+    byte_buffer::{ByteResult, Bytes},
     gc::GcLock,
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
@@ -35,35 +35,31 @@ fn c_string(env: crate::env::EnvRef, value: Value, kind: &[u8]) -> RubyResult<(V
         let byte = bytes[index];
         if byte == 0 {
             let mut message = Bytes::new();
-            message.extend(b"bad environment variable ");
-            message.extend(kind);
-            message.extend(b": contains null byte");
+            message.extend(b"bad environment variable ")?;
+            message.extend(kind)?;
+            message.extend(b": contains null byte")?;
             crate::array_packer::argument_error_bytes(env, &message)?;
         }
-        copy.push(byte);
+        copy.push(byte)?;
         index = index.wrapping_add(1);
     }
-    copy.push(0);
-    if copy.failed {
-        return crate::errors::raise_no_memory();
-    }
+    copy.push(0)?;
     Ok((string, copy))
 }
 
-fn lookup(name: &Bytes, _lock: &GcLock) -> Option<Bytes> {
+fn lookup(name: &Bytes, _lock: &GcLock) -> ByteResult<Option<Bytes>> {
     let value = unsafe { getenv(name.as_ptr().cast()) };
     if value.is_null() {
-        return None;
+        return Ok(None);
     }
     let mut copy = Bytes::new();
-    copy.extend(unsafe { core::ffi::CStr::from_ptr(value) }.to_bytes());
-    Some(copy)
+    copy.extend(unsafe { core::ffi::CStr::from_ptr(value) }.to_bytes())?;
+    Ok(Some(copy))
 }
 
-fn read_value(value: Option<Bytes>) -> RubyResult<Value> {
-    match value {
+fn read_value(value: ByteResult<Option<Bytes>>) -> RubyResult<Value> {
+    match value? {
         None => Ok(Value::NIL),
-        Some(copy) if copy.failed => crate::errors::raise_no_memory(),
         Some(copy) => create_string(&copy),
     }
 }
@@ -87,16 +83,14 @@ pub(crate) fn entries(_lock: &GcLock) -> impl Iterator<Item = &[u8]> {
 
 fn pairs() -> RubyResult<Value> {
     let mut snapshot = Bytes::new();
-    {
+    (|| -> ByteResult<()> {
         let lock = GcLock::new();
         for entry in entries(&lock) {
-            snapshot.extend(entry);
-            snapshot.push(0);
+            snapshot.extend(entry)?;
+            snapshot.push(0)?;
         }
-    }
-    if snapshot.failed {
-        return crate::errors::raise_no_memory();
-    }
+        Ok(())
+    })()?;
 
     let (_, result) = Gc::<ArrayObject>::create(0)?;
     for entry in snapshot.split_inclusive(|&byte| byte == 0) {
@@ -141,7 +135,7 @@ fn env_delete(env: crate::env::EnvRef, _: Value, args: CallArgs) -> RubyResult<V
     let previous = {
         let lock = GcLock::new();
         let previous = lookup(&name, &lock);
-        if previous.as_ref().is_some_and(|copy| !copy.failed) {
+        if matches!(previous, Ok(Some(_))) {
             unsafe { unsetenv(name.as_ptr().cast()) };
         }
         previous

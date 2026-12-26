@@ -1157,27 +1157,28 @@ fn nat_rust_assign_constant_name(
 ) -> RubyResult<u64> {
     let outcome = (|| {
         let mut full = crate::byte_buffer::Bytes::new();
-        let push_string = |full: &mut crate::byte_buffer::Bytes, string: Value| {
+        let push_string = |full: &mut crate::byte_buffer::Bytes, string: Value| -> crate::byte_buffer::ByteResult<()> {
             let pointer = string.to_bits() as *mut c_void;
             let bytes_copy = crate::string_object::string_to_vec(pointer);
             let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
             let mut index = 0;
             while index < length {
-                full.push(bytes[index]);
+                full.push(bytes[index])?;
                 index = index.wrapping_add(1);
             }
+            Ok(())
         };
         let symbol_name = crate::symbol_object::symbol_name(name)?;
         if !attached.is_null() {
-            full.extend(b"#<Class:");
-            push_string(&mut full, crate::module_object::module_name(attached, true)?.unwrap_or(Value::NIL));
-            full.push(b'>');
+            full.extend(b"#<Class:")?;
+            push_string(&mut full, crate::module_object::module_name(attached, true)?.unwrap_or(Value::NIL))?;
+            full.push(b'>')?;
         } else if !cyclic_owner.is_null() {
-            push_string(&mut full, crate::module_object::module_name(cyclic_owner, true)?.unwrap_or(Value::NIL));
-            full.extend(b"::");
-            push_string(&mut full, symbol_name);
+            push_string(&mut full, crate::module_object::module_name(cyclic_owner, true)?.unwrap_or(Value::NIL))?;
+            full.extend(b"::")?;
+            push_string(&mut full, symbol_name)?;
         } else {
-            push_string(&mut full, symbol_name);
+            push_string(&mut full, symbol_name)?;
         }
         crate::module_object::set_module_name_bytes(module, &full);
         Ok(0)

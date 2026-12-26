@@ -2,7 +2,7 @@
 
 use crate::{
     array_packer::pack_argument_error,
-    byte_buffer::Bytes,
+    byte_buffer::{ByteResult, Bytes},
     ioutil::path_c_string as c_path,
     rust_call::{rust_call, CallArgs},
     value::{coerce_value, ValueConversion},
@@ -29,39 +29,39 @@ fn push_current_directory(env: crate::env::EnvRef, output: &mut Bytes) -> RubyRe
     let Some(cwd) = crate::sys::getcwd(&mut buffer) else {
         return crate::array_packer::argument_error_bytes(env, b"error expanding path");
     };
-    output.extend(cwd);
+    output.extend(cwd)?;
     Ok(())
 }
 
 // Writes `path` with a leading `~` or `~user` replaced by the home directory.
 fn push_expanded_tilde(env: crate::env::EnvRef, output: &mut Bytes, path: &[u8]) -> RubyResult<()> {
     if at(path, 0) != b'~' {
-        output.extend(path);
+        output.extend(path)?;
         return Ok(());
     }
     let user_length = path[1..].iter().take_while(|&&byte| byte != b'/').count();
     let user = &path[1..1usize.wrapping_add(user_length)];
     let Some(home) = crate::etc_module::home_directory(env, user)? else {
         let mut message = Bytes::new();
-        message.extend(b"user ");
-        message.extend(user);
-        message.extend(b" doesn't exist");
+        message.extend(b"user ")?;
+        message.extend(user)?;
+        message.extend(b" doesn't exist")?;
         return crate::array_packer::argument_error_bytes(env, &message);
     };
     if !home.starts_with(b"/") {
         pack_argument_error(env, b"non-absolute home")?;
     }
-    output.extend(&home);
-    output.extend(&path[1usize.wrapping_add(user_length)..]);
+    output.extend(&home)?;
+    output.extend(&path[1usize.wrapping_add(user_length)..])?;
     Ok(())
 }
 
 // Resolves `.` and `..` lexically and collapses repeated separators. A
 // leading run of slashes is kept as written, as MRI does.
-fn push_normalized(output: &mut Bytes, path: &[u8]) {
+fn push_normalized(output: &mut Bytes, path: &[u8]) -> ByteResult<()> {
     let leading = path.iter().take_while(|&&byte| byte == b'/').count();
     for _ in 0..leading {
-        output.push(b'/');
+        output.push(b'/')?;
     }
     let root = output.len();
     for part in path[leading..].split(|&byte| byte == b'/') {
@@ -73,11 +73,12 @@ fn push_normalized(output: &mut Bytes, path: &[u8]) {
             output.truncate(if end > root { end.wrapping_sub(1) } else { root });
         } else if !part.is_empty() && part != b"." {
             if output.len() > root {
-                output.push(b'/');
+                output.push(b'/')?;
             }
-            output.extend(part);
+            output.extend(part)?;
         }
     }
+    Ok(())
 }
 
 fn expand_path(env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_void) -> RubyResult<Value> {
@@ -88,11 +89,11 @@ fn expand_path(env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_voi
     let relative = at(&expanded, 0) != b'/';
     if relative && !directory.is_null() {
         let mut joined = Bytes::new();
-        joined.extend(&bytes_of(directory));
+        joined.extend(&bytes_of(directory))?;
         if joined.last() != Some(b'/') {
-            joined.push(b'/');
+            joined.push(b'/')?;
         }
-        joined.extend(&expanded);
+        joined.extend(&expanded)?;
         expanded = Bytes::new();
         push_expanded_tilde(env, &mut expanded, &joined)?;
     }
@@ -101,16 +102,13 @@ fn expand_path(env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_voi
     if at(&expanded, 0) != b'/' {
         push_current_directory(env, &mut absolute)?;
         if expanded.len() != 0 {
-            absolute.push(b'/');
+            absolute.push(b'/')?;
         }
     }
-    absolute.extend(&expanded);
+    absolute.extend(&expanded)?;
 
     let mut normalized = Bytes::new();
-    push_normalized(&mut normalized, &absolute);
-    if normalized.failed || absolute.failed || expanded.failed {
-        return pack_argument_error(env, b"error expanding path");
-    }
+    push_normalized(&mut normalized, &absolute)?;
 
     let encoding = crate::string_object::string_encoding(path);
     crate::string_object::string_from_slice(&normalized, encoding)

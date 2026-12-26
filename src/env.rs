@@ -784,21 +784,21 @@ fn backtrace_frame_label(
 ) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut label = crate::byte_buffer::Bytes::new();
     if let Some(method) = method {
-        label.extend(crate::method::method_name(method));
+        label.extend(crate::method::method_name(method))?;
     } else if let Some(module) = module {
         if let Some(name) = crate::module_object::local_module_name(module.as_void()) {
             let class = crate::object::type_of(module.value()) == crate::object::CLASS;
-            label.extend(if class { b"<class:" } else { b"<module:" });
-            label.extend(&name);
-            label.push(b'>');
+            label.extend(if class { b"<class:" } else { b"<module:" })?;
+            label.extend(&name)?;
+            label.push(b'>')?;
         } else {
             let inspected = crate::module_object::module_name(module.as_void(), true)?.unwrap_or(Value::NIL);
             let string = inspected.to_bits() as *mut c_void;
             let span_copy = crate::string_object::string_to_vec(string);
-            label.extend(&span_copy);
+            label.extend(&span_copy)?;
         }
     } else {
-        label.extend(b"<main>");
+        label.extend(b"<main>")?;
     }
     Ok(label)
 }

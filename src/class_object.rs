@@ -111,14 +111,11 @@ pub(crate) fn initialize_subclass(
     if !name.is_empty() {
         let mut full = crate::byte_buffer::Bytes::new();
         for _ in 0..singleton_depth {
-            full.extend(b"#<Class:");
+            full.extend(b"#<Class:")?;
         }
-        full.extend(name);
+        full.extend(name)?;
         for _ in 0..singleton_depth {
-            full.push(b'>');
-        }
-        if full.failed {
-            crate::abort();
+            full.push(b'>')?;
         }
         crate::module_object::set_module_name_bytes(cell, &full);
     }

@@ -307,7 +307,7 @@ pub(crate) fn check_keyword_args(
     use crate::errors::{raise, Part};
     let outcome = (|| {
         let (invalid, invalid_array) = Gc::<ArrayObject>::create(0)?;
-        let push = |value: Value| {
+        let push = |value: Value| -> RubyResult<()> {
             crate::array_object::collect_array_element(invalid_array, value);
             Ok(())
         };

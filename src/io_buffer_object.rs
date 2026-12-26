@@ -405,10 +405,7 @@ fn buffer_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: 
     }
     let size = non_negative(env, args.get(0), c"negative string size (or size too big)")?;
     let mut zeros = crate::byte_buffer::Bytes::new();
-    zeros.extend_zeroed(size);
-    if zeros.failed {
-        return crate::errors::raise_no_memory();
-    }
+    zeros.extend_zeroed(size)?;
     let string = binary_string(&zeros)?;
     let buffer = send(env, receiver, c"allocate", &[])?;
     attach_string(buffer, string, EXTERNAL);

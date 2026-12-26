@@ -1256,21 +1256,18 @@ fn singleton_name(env: crate::env::EnvRef, receiver: Value) -> RubyResult<crate:
     } else {
         return Ok(name);
     };
-    name.extend(b"#<Class:");
+    name.extend(b"#<Class:")?;
     if is_string(inspected) {
         let string = inspected.to_bits() as *mut c_void;
         let bytes_copy = crate::string_object::string_to_vec(string);
         let (bytes, length) = (&bytes_copy[..], bytes_copy.len());
         let mut index = 0;
         while index < length {
-            name.push(bytes[index]);
+            name.push(bytes[index])?;
             index = index.wrapping_add(1);
         }
     }
-    name.push(b'>');
-    if name.failed {
-        return crate::errors::raise_no_memory();
-    }
+    name.push(b'>')?;
     Ok(name)
 }
 

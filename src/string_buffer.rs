@@ -1,5 +1,6 @@
 // A byte buffer with a trailing NUL after the first write.
 
+use crate::allocation::{AllocationError, AllocationResult};
 use alloc::vec::Vec;
 
 const INLINE_CAPACITY: usize = 24; // 23 content bytes and the trailing NUL.
@@ -82,27 +83,23 @@ impl StringBuffer {
     }
 
     /// Makes room for at least `capacity` bytes plus the NUL.
-    pub(crate) fn reserve(&mut self, capacity: usize) -> bool {
-        let Some(total) = capacity.checked_add(1) else { return false };
+    pub(crate) fn reserve(&mut self, capacity: usize) -> AllocationResult<()> {
+        let total = capacity.checked_add(1).ok_or(AllocationError::CapacityOverflow)?;
         match self {
             Self::Inline { len, .. } if total <= INLINE_CAPACITY => {
                 *len = (*len).max(1);
             }
             Self::Inline { bytes, len } => {
                 let mut heap = Vec::new();
-                if heap.try_reserve(total).is_err() {
-                    return false;
-                }
+                heap.try_reserve(total)?;
                 heap.extend_from_slice(&bytes[..usize::from((*len).max(1))]);
                 *self = Self::Heap(heap);
             }
             Self::Heap(bytes) => {
-                if bytes.try_reserve(total.saturating_sub(bytes.len())).is_err() {
-                    return false;
-                }
+                bytes.try_reserve(total.saturating_sub(bytes.len()))?;
             }
         }
-        true
+        Ok(())
     }
 
     // `total` includes the NUL. Callers reserve before growing.
@@ -114,13 +111,11 @@ impl StringBuffer {
     }
 
     /// Sets the content to `size` zero bytes.
-    pub(crate) fn resize_zeroed(&mut self, size: usize) -> bool {
-        if !self.reserve(size) {
-            return false;
-        }
+    pub(crate) fn resize_zeroed(&mut self, size: usize) -> AllocationResult<()> {
+        self.reserve(size)?;
         self.resize(size.wrapping_add(1));
         self.nul_bytes_mut().fill(0);
-        true
+        Ok(())
     }
 
     /// The content, for writing in place.
@@ -130,17 +125,15 @@ impl StringBuffer {
         &mut bytes[..length]
     }
 
-    pub(crate) fn set_slice(&mut self, source: &[u8]) -> bool {
+    pub(crate) fn set_slice(&mut self, source: &[u8]) -> AllocationResult<()> {
         self.replace_tail(0, source)
     }
 
     // Overwrite from start through the terminator without first zeroing
     // the bytes we're about to copy. start is at most the current length.
-    fn replace_tail(&mut self, start: usize, source: &[u8]) -> bool {
-        let Some(end) = start.checked_add(source.len()) else { return false };
-        if !self.reserve(end) {
-            return false;
-        }
+    fn replace_tail(&mut self, start: usize, source: &[u8]) -> AllocationResult<()> {
+        let end = start.checked_add(source.len()).ok_or(AllocationError::CapacityOverflow)?;
+        self.reserve(end)?;
         match self {
             Self::Heap(bytes) => {
                 bytes.truncate(start);
@@ -153,24 +146,22 @@ impl StringBuffer {
                 *len = (end + 1) as u8;
             }
         }
-        true
+        Ok(())
     }
 
-    pub(crate) fn insert_slice(&mut self, at: usize, source: &[u8]) -> bool {
+    pub(crate) fn insert_slice(&mut self, at: usize, source: &[u8]) -> AllocationResult<()> {
         let length = self.len();
         if at >= length {
             return self.replace_tail(length, source);
         }
-        let Some(total) = length.checked_add(source.len()) else { return false };
-        if !self.reserve(total) {
-            return false;
-        }
+        let total = length.checked_add(source.len()).ok_or(AllocationError::CapacityOverflow)?;
+        self.reserve(total)?;
         self.resize(total.wrapping_add(1));
         let bytes = self.nul_bytes_mut();
         let inserted_end = at.wrapping_add(source.len());
         bytes.copy_within(at..length.wrapping_add(1), inserted_end);
         bytes[at..inserted_end].copy_from_slice(source);
-        true
+        Ok(())
     }
 
     /// Removes the bytes from `start` to `end`.
@@ -190,18 +181,16 @@ impl StringBuffer {
         }
     }
 
-    pub(crate) fn resize_content(&mut self, length: usize) -> bool {
+    pub(crate) fn resize_content(&mut self, length: usize) -> AllocationResult<()> {
         let old = self.len();
         if length <= old {
             self.truncate(length);
-            return true;
+            return Ok(());
         }
-        if !self.reserve(length) {
-            return false;
-        }
+        self.reserve(length)?;
         self.resize(length.wrapping_add(1));
         self.nul_bytes_mut()[old..].fill(0);
-        true
+        Ok(())
     }
 
     /// Frees the bytes, leaving the buffer unwritten.

@@ -2069,11 +2069,11 @@ fn integer_text(number: i64) -> RubyResult<Value> {
     }
     let mut text = crate::byte_buffer::Bytes::new();
     if number < 0 {
-        text.push(b'-');
+        text.push(b'-')?;
     }
     while count > 0 {
         count = count.wrapping_sub(1);
-        text.push(digits.get(count).copied().unwrap_or(b'0'));
+        text.push(digits.get(count).copied().unwrap_or(b'0'))?;
     }
     crate::string_object::string_from_slice(&text[..], crate::encoding::nat_rust_ascii_encoding())
 }
