@@ -1,6 +1,7 @@
 pub(crate) use crate::encoding::{nat_rust_ascii_encoding, nat_rust_binary_encoding};
 use crate::object::Gc;
 use crate::{
+    allocation::AllocationResult,
     array_storage::{range_width, resolve_index},
     box_complex, compare_elements,
     encoding::{previous_string_codepoint, quote_character, string_char_boundary, string_next_character, string_single_byte_encoding},
@@ -410,9 +411,7 @@ pub(crate) fn frozen_match_subject(string: *mut c_void) -> RubyResult<Value> {
     }
     let receiver = string_object(string).unwrap_or_else(|| crate::abort());
     let mut buffer = crate::string_buffer::StringBuffer::new();
-    if !receiver.read_buffer(|bytes| buffer.set_slice(bytes)) {
-        return out_of_memory();
-    }
+    receiver.read_buffer(|bytes| buffer.set_slice(bytes))?;
     let snapshot = allocate_buffer(crate::object::real_class(value), receiver.encoding(), buffer)?;
     nat_rust_freeze_value(snapshot);
     Ok(snapshot)
@@ -1721,16 +1720,15 @@ fn rebuild_string(
     string: *mut c_void,
     encoding: *mut c_void,
     capacity: usize,
-    build: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> bool,
+    build: impl FnOnce(&mut crate::string_buffer::StringBuffer) -> AllocationResult<()>,
 ) -> RubyResult<Value> {
     let Some(object) = string_object(string) else { return Ok(Value::from_bits(string as u64)) };
     // The replacement and its encoding must become visible together.
     // No buffer pointer escapes, so only exclude local edits during the rebuild.
     let _guard = object.access().scoped(object.value());
     let mut buffer = crate::string_buffer::StringBuffer::new();
-    if !buffer.reserve(capacity) || !build(&mut buffer) {
-        return out_of_memory();
-    }
+    buffer.reserve(capacity)?;
+    build(&mut buffer)?;
     // SAFETY: the scoped guard excludes other writers, and build has
     // returned any borrows of the original bytes.
     unsafe {
@@ -1742,7 +1740,7 @@ fn rebuild_string(
     Ok(object.value())
 }
 
-fn append_part(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8], start: usize, length: usize) -> bool {
+fn append_part(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8], start: usize, length: usize) -> AllocationResult<()> {
     let part = start.checked_add(length).and_then(|end| bytes.get(start..end)).unwrap_or(&[]);
     buffer.insert_slice(buffer.len(), part)
 }
@@ -1767,9 +1765,9 @@ fn splice_string_bytes(
     let tail = start.wrapping_add(count);
     rebuild_string(string, encoding, size, |buffer| {
         with_two_strings(string, replacement, |bytes, source| {
-            append_part(buffer, bytes, 0, start)
-                && append_part(buffer, source, source_start, source_count)
-                && append_part(buffer, bytes, tail, length.wrapping_sub(tail))
+            append_part(buffer, bytes, 0, start)?;
+            append_part(buffer, source, source_start, source_count)?;
+            append_part(buffer, bytes, tail, length.wrapping_sub(tail))
         })
     })
 }
@@ -1813,7 +1811,10 @@ fn nat_rust_initialize_string(
 
         let copy_source = has_source || !reserve;
         rebuild_string(receiver, encoding, capacity, |buffer| {
-            !copy_source || with_string_bytes(source, |bytes| buffer.insert_slice(0, bytes))
+            if copy_source {
+                with_string_bytes(source, |bytes| buffer.insert_slice(0, bytes))?;
+            }
+            Ok(())
         })
     })();
     outcome
@@ -2898,9 +2899,7 @@ pub(crate) fn fill_new_string(size: usize, encoding: *mut c_void, fill: impl FnO
     // inputs to fill need to synchronize with other threads.
     let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
     let mut buffer = crate::string_buffer::StringBuffer::new();
-    if !buffer.resize_zeroed(size) {
-        return out_of_memory();
-    }
+    buffer.resize_zeroed(size)?;
     fill(buffer.as_mut_slice());
     allocate_buffer(Value::from_bits(class as u64), encoding, buffer)
 }
@@ -2933,9 +2932,7 @@ pub(crate) fn copy_string_tail(string: Value, start: usize, encoding: Value) -> 
     let encoding = if crate::object::is_encoding(encoding) { encoding.to_bits() as *mut c_void } else { string_encoding(ptr) };
     let mut buffer = crate::string_buffer::StringBuffer::new();
     if let Some(source) = string_object(ptr) {
-        if !source.read_buffer(|bytes| buffer.set_slice(bytes.get(start..).unwrap_or_default())) {
-            return out_of_memory();
-        }
+        source.read_buffer(|bytes| buffer.set_slice(bytes.get(start..).unwrap_or_default()))?;
     }
     let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
     allocate_buffer(Value::from_bits(class as u64), encoding, buffer)
@@ -3032,10 +3029,9 @@ fn reverse_string(env: crate::env::EnvRef, string: *mut c_void, inplace: bool) -
                 return Ok(Value::from_bits(string as u64));
             }
             return rebuild_string(string, encoding, length, |buffer| {
-                buffer.resize_zeroed(length) && {
-                    write_reversed(string, buffer.as_mut_slice());
-                    true
-                }
+                buffer.resize_zeroed(length)?;
+                write_reversed(string, buffer.as_mut_slice());
+                Ok(())
             });
         }
         fill_new_string(length, encoding, |output| write_reversed(string, output))
@@ -4899,9 +4895,7 @@ pub(crate) fn utf8_encoding() -> *mut c_void {
 /// A new String holding a copy of `bytes` in the given encoding.
 pub fn string_from_slice(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
     let mut buffer = crate::string_buffer::StringBuffer::new();
-    if !buffer.set_slice(bytes) {
-        return out_of_memory();
-    }
+    buffer.set_slice(bytes)?;
     let class = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::String);
     allocate_buffer(Value::from_bits(class as u64), encoding, buffer)
 }
@@ -5761,12 +5755,12 @@ pub(crate) fn copy_string(_env: crate::env::EnvRef, source: Value) -> RubyResult
         data.length.store(original.buffer.len(), core::sync::atomic::Ordering::Relaxed);
         data.coderange.store(original.coderange.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
         data.associated.store(original.associated.load(core::sync::atomic::Ordering::Relaxed), core::sync::atomic::Ordering::Relaxed);
-        if !data.buffer.set_slice(original.buffer.as_slice()) {
-            crate::abort();
-        }
-        copy
+        let copied = data.buffer.set_slice(original.buffer.as_slice());
+        (copy, copied)
     });
-    outcome
+    let (copy, copied) = outcome?;
+    copied?;
+    Ok(copy)
 }
 
 pub(crate) fn construct_string(klass: Value) -> RubyResult<Value> {
@@ -6644,9 +6638,7 @@ fn out_of_memory<T>() -> RubyResult<T> {
 
 /// Reserves room for bytes without changing the String's contents.
 pub(crate) fn reserve_string(string: Value, capacity: usize) -> RubyResult<()> {
-    if edit_string(string.to_bits() as *mut c_void, |buffer| buffer.reserve(capacity)) == Some(false) {
-        return out_of_memory();
-    }
+    edit_string(string.to_bits() as *mut c_void, |buffer| buffer.reserve(capacity)).transpose()?;
     Ok(())
 }
 
@@ -6688,9 +6680,7 @@ pub(crate) fn append_distinct_string(output: *mut c_void, source: *mut c_void) -
         result
     });
     core::hint::black_box((output.value(), source.value()));
-    if !written {
-        return out_of_memory();
-    }
+    written?;
     Ok(())
 }
 
@@ -6718,27 +6708,21 @@ pub(crate) unsafe fn append_native_bytes(value: Value, bytes: *const u8, length:
         result
     });
     core::hint::black_box(value);
-    if !written {
-        return out_of_memory();
-    }
+    written?;
     Ok(())
 }
 
 /// Appends `bytes` to a String.
 pub(crate) fn append_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
     let Some(string) = string_object(string) else { return Ok(()) };
-    if !string.edit_buffer(|buffer| buffer.insert_slice(buffer.len(), bytes)) {
-        return out_of_memory();
-    }
+    string.edit_buffer(|buffer| buffer.insert_slice(buffer.len(), bytes))?;
     Ok(())
 }
 
 /// Replaces the bytes of a String with `bytes`.
 pub(crate) fn set_slice(string: *mut c_void, bytes: &[u8]) -> RubyResult<()> {
     let Some(string) = string_object(string) else { return Ok(()) };
-    if !string.edit_buffer(|buffer| buffer.set_slice(bytes)) {
-        return out_of_memory();
-    }
+    string.edit_buffer(|buffer| buffer.set_slice(bytes))?;
     Ok(())
 }
 
@@ -6755,9 +6739,7 @@ pub(crate) fn truncate_bytes(string: *mut c_void, length: usize) {
 }
 
 pub(crate) fn resize_bytes(string: Value, length: usize) -> RubyResult<()> {
-    if edit_string(string.to_bits() as *mut c_void, |buffer| buffer.resize_content(length)) == Some(false) {
-        return out_of_memory();
-    }
+    edit_string(string.to_bits() as *mut c_void, |buffer| buffer.resize_content(length)).transpose()?;
     Ok(())
 }
 

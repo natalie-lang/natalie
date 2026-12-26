@@ -4,6 +4,7 @@
 extern crate alloc;
 
 use crate::array_object::ArrayObject;
+mod allocation;
 mod args;
 #[path = "enumerator/arithmetic_sequence_object.rs"]
 mod arithmetic_sequence_object;
@@ -113,6 +114,15 @@ pub enum RubyExit {
 // into Ruby code, after any native storage borrows have been released.
 impl From<alloc::collections::TryReserveError> for RubyExit {
     fn from(_: alloc::collections::TryReserveError) -> Self {
+        match crate::errors::raise_no_memory::<core::convert::Infallible>() {
+            Err(exit) => exit,
+            Ok(never) => match never {},
+        }
+    }
+}
+
+impl From<crate::allocation::AllocationError> for RubyExit {
+    fn from(_: crate::allocation::AllocationError) -> Self {
         match crate::errors::raise_no_memory::<core::convert::Infallible>() {
             Err(exit) => exit,
             Ok(never) => match never {},

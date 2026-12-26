@@ -1,3 +1,4 @@
+use crate::allocation::AllocationResult;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 // Thread attributes, locals, interrupts (Thread#raise, #kill,
 // handle_interrupt), wakeup, and sleep.
@@ -291,12 +292,10 @@ rust_method!(nat_rust_thread_keys, |env, thread, _, _, _| {
 });
 
 // Reserve fallibly so capacity overflow and allocation failure leave the list unchanged.
-fn push_interrupt_value(values: &mut Vec<Value>, value: Value) -> bool {
-    if values.try_reserve(1).is_err() {
-        return false;
-    }
+fn push_interrupt_value(values: &mut Vec<Value>, value: Value) -> AllocationResult<()> {
+    values.try_reserve(1)?;
     values.push(value);
-    true
+    Ok(())
 }
 
 // Thread#raise and Thread.handle_interrupt state. `pending` and `masks`
@@ -603,19 +602,16 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
     });
     crate::exception_object::set_cause(exception, if cause.to_bits() == exception.to_bits() { Value::NIL } else { cause });
     if thread.to_bits() == current_thread_value().to_bits() {
-        let immediate = with_queued(thread, |queued| -> RubyResult<bool> {
+        let immediate = with_queued(thread, |queued| -> RubyResult<AllocationResult<bool>> {
             let timing = timing_for(env, queued, exception)?;
-            if timing != Timing::Immediate {
-                push_interrupt_value(&mut queued.pending, exception);
-            }
-            Ok(timing == Timing::Immediate)
-        })?;
+            Ok(if timing != Timing::Immediate { push_interrupt_value(&mut queued.pending, exception).map(|()| false) } else { Ok(true) })
+        })??;
         if immediate {
             return raise_value(env, exception);
         }
         return Ok(Value::NIL);
     }
-    with_queued(thread, |queued| push_interrupt_value(&mut queued.pending, exception));
+    with_queued(thread, |queued| push_interrupt_value(&mut queued.pending, exception))?;
     notify(thread, false);
     wake_io(thread);
     Ok(Value::NIL)
@@ -710,7 +706,7 @@ fn push_interrupt_mask(env: crate::env::EnvRef, mask: Value) -> RubyResult<Value
     let hash = top_level_constant(env, c"Hash")?;
     let copy = send_with_arguments(env, hash, c"[]", &[mask])?;
     let copy = send_with_arguments(env, copy, c"freeze", &[])?;
-    with_queued(current_thread_value(), |queued| push_interrupt_value(&mut queued.masks, copy));
+    with_queued(current_thread_value(), |queued| push_interrupt_value(&mut queued.masks, copy))?;
     Ok(Value::NIL)
 }
 

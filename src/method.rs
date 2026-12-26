@@ -674,7 +674,7 @@ pub(crate) unsafe fn drop_method_cell(method: MethodRef) {
 }
 
 fn set_buffer_slice(buffer: &mut crate::string_buffer::StringBuffer, bytes: &[u8]) {
-    if !buffer.set_slice(bytes) {
+    if buffer.set_slice(bytes).is_err() {
         crate::abort();
     }
 }

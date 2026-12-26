@@ -711,6 +711,7 @@ RUNTIME_METADATA = 'build/libnatalie_runtime.rmeta'
 file 'build/runtime.rs.o' => %w[
        src/runtime.rs
        src/bindings_support.rs
+       src/allocation.rs
        src/args.rs
        src/array_packer.rs
        src/array_object.rs

@@ -128,12 +128,12 @@ impl Unpacker {
 
     // Visits bytes as Ruby's string directives do and returns how many were
     // consumed. The handler returns false to stop.
-    fn take_bytes(&mut self, token: &PackToken, mut handler: impl FnMut(&mut Self, u8) -> bool) -> usize {
+    fn take_bytes(&mut self, token: &PackToken, mut handler: impl FnMut(&mut Self, u8) -> RubyResult<bool>) -> RubyResult<usize> {
         let start = self.index;
         if token.star {
             while !self.at_end() {
                 let byte = self.next_byte();
-                if !handler(self, byte) {
+                if !handler(self, byte)? {
                     break;
                 }
             }
@@ -142,15 +142,15 @@ impl Unpacker {
             while remaining > 0 && !self.at_end() {
                 remaining = remaining.wrapping_sub(1);
                 let byte = self.next_byte();
-                if !handler(self, byte) {
+                if !handler(self, byte)? {
                     break;
                 }
             }
         } else if !self.at_end() {
             let byte = self.next_byte();
-            handler(self, byte);
+            handler(self, byte)?;
         }
-        self.index.wrapping_sub(start)
+        Ok(self.index.wrapping_sub(start))
     }
 
     fn skip_short_count(&mut self, token: &PackToken, consumed: usize) {
@@ -164,7 +164,7 @@ impl Unpacker {
             return self.append_slice(0, 0);
         }
         let start = self.index;
-        let consumed = self.take_bytes(token, |_, byte| !stop_at_null || byte != 0);
+        let consumed = self.take_bytes(token, |_, byte| Ok(!stop_at_null || byte != 0))?;
         let mut length = consumed;
         if stop_at_null && length > 0 && self.byte_at(start.wrapping_add(length).wrapping_sub(1)) == 0 {
             length = length.wrapping_sub(1);
@@ -446,42 +446,29 @@ impl Unpacker {
     }
 
     fn unpack_ber(&mut self, token: &PackToken) -> RubyResult<()> {
-        let mut failure = None;
-        let consumed = {
-            let mut handler = |unpacker: &mut Self, mut byte: u8| -> bool {
-                let mut result = Value::from_fixnum(0);
-                let mut pending: u64 = 0;
-                let mut bits: u32 = 0;
-                let outcome = (|| -> RubyResult<()> {
-                    loop {
-                        // Fold the low bits into a Ruby Integer before they
-                        // could overflow a fixnum.
-                        if bits >= 56 {
-                            result = combine(unpacker, result, pending, bits)?;
-                            pending = 0;
-                            bits = 0;
-                        }
-                        pending = pending << 7 | (byte & 0x7F) as u64;
-                        bits = bits.wrapping_add(7);
-                        if byte & 0x80 == 0 {
-                            break;
-                        }
-                        byte = unpacker.next_byte();
-                    }
+        let consumed = self.take_bytes(token, |unpacker, mut byte| {
+            let mut result = Value::from_fixnum(0);
+            let mut pending: u64 = 0;
+            let mut bits: u32 = 0;
+            loop {
+                // Fold the low bits into a Ruby Integer before they
+                // could overflow a fixnum.
+                if bits >= 56 {
                     result = combine(unpacker, result, pending, bits)?;
-                    unpacker.append(result)
-                })();
-                if let Err(error) = outcome {
-                    failure = Some(error);
-                    return false;
+                    pending = 0;
+                    bits = 0;
                 }
-                !unpacker.at_end()
-            };
-            self.take_bytes(token, &mut handler)
-        };
-        if let Some(error) = failure {
-            return Err(error);
-        }
+                pending = pending << 7 | (byte & 0x7F) as u64;
+                bits = bits.wrapping_add(7);
+                if byte & 0x80 == 0 {
+                    break;
+                }
+                byte = unpacker.next_byte();
+            }
+            result = combine(unpacker, result, pending, bits)?;
+            unpacker.append(result)?;
+            Ok(!unpacker.at_end())
+        })?;
         self.skip_short_count(token, consumed);
         Ok(())
     }

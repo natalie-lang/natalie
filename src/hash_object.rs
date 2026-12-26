@@ -1,3 +1,4 @@
+use crate::allocation::{AllocationError, AllocationResult};
 use crate::array_object::{array_pair, fetch_values, store_value, ArrayObject};
 use crate::object::Gc;
 use crate::send_with_arguments;
@@ -133,6 +134,12 @@ fn bucket_capacity(entries: usize) -> Option<usize> {
     (capacity <= MAX_BUCKETS).then_some(capacity)
 }
 
+#[derive(PartialEq, Eq)]
+enum SmallInsert {
+    Inserted,
+    NeedsBuckets,
+}
+
 impl HashTable {
     fn empty(capacity: usize, revision: usize, compare_by_identity: bool) -> Self {
         Self { storage: HashStorage::Inline([EMPTY_ENTRY; INLINE_ENTRIES]), capacity, len: 0, revision, compare_by_identity }
@@ -154,29 +161,25 @@ impl HashTable {
         }
     }
 
-    fn push_small(&mut self, entry: HashEntry) -> bool {
+    fn push_small(&mut self, entry: HashEntry) -> AllocationResult<SmallInsert> {
         match &mut self.storage {
             HashStorage::Inline(entries) if self.len < entries.len() => entries[self.len] = entry,
             HashStorage::Inline(entries) => {
                 let mut compact = Vec::new();
-                if compact.try_reserve(entries.len() + 1).is_err() {
-                    return false;
-                }
+                compact.try_reserve(entries.len() + 1)?;
                 compact.extend_from_slice(entries);
                 compact.push(entry);
                 self.storage = HashStorage::Compact(compact);
             }
             HashStorage::Compact(entries) if self.len < SMALL_HASH_LIMIT => {
-                if entries.try_reserve(1).is_err() {
-                    return false;
-                }
+                entries.try_reserve(1)?;
                 entries.push(entry);
             }
-            _ => return false,
+            _ => return Ok(SmallInsert::NeedsBuckets),
         }
         self.len += 1;
         self.modified();
-        true
+        Ok(SmallInsert::Inserted)
     }
 
     fn truncate_small(&mut self, len: usize) {
@@ -214,15 +217,14 @@ impl HashTable {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    fn resize(&mut self, capacity: usize) -> bool {
+    fn resize(&mut self, capacity: usize) -> AllocationResult<()> {
         if !self.buckets().is_empty() && capacity == self.capacity {
-            return true;
+            return Ok(());
         }
         let mut buckets = Vec::new();
         let mut tails: Vec<Option<HashKeyRef>> = Vec::new();
-        if buckets.try_reserve_exact(capacity).is_err() || tails.try_reserve_exact(capacity).is_err() {
-            return false;
-        }
+        buckets.try_reserve_exact(capacity)?;
+        tails.try_reserve_exact(capacity)?;
         buckets.resize(capacity, None);
         tails.resize(capacity, None);
         // Append each chain in order so comparisons within a bucket keep the
@@ -243,7 +245,7 @@ impl HashTable {
         }
         self.storage = HashStorage::Buckets(buckets);
         self.capacity = capacity;
-        true
+        Ok(())
     }
 
     fn bucket_index(&self, hash: usize) -> usize {
@@ -270,32 +272,26 @@ impl HashTable {
         *self = empty;
     }
 
-    /// Grows the buckets for `entries`. False when that's too many.
-    fn reserve(&mut self, entries: usize) -> bool {
-        let Some(capacity) = bucket_capacity(entries) else { return false };
+    /// Grows the buckets for `entries`, reporting overflow or allocation failure.
+    fn reserve(&mut self, entries: usize) -> AllocationResult<()> {
+        let capacity = bucket_capacity(entries).ok_or(AllocationError::CapacityOverflow)?;
         if self.buckets().is_empty() {
             self.capacity = capacity;
         } else if capacity > self.capacity {
-            if !self.resize(capacity) {
-                return false;
-            }
+            self.resize(capacity)?;
             self.modified();
         }
-        true
+        Ok(())
     }
 }
 
 // Adds a node that isn't in the table to the end of its bucket.
-fn table_insert(table: &mut HashTable, node: HashKeyRef) -> bool {
+fn table_insert(table: &mut HashTable, node: HashKeyRef) -> AllocationResult<()> {
     if table.buckets().is_empty() {
-        if !table.resize(table.capacity) {
-            return false;
-        }
+        table.resize(table.capacity)?;
     } else if table.len > (table.capacity >> 2).wrapping_mul(3) {
-        let Some(capacity) = bucket_capacity(table.len) else { return false };
-        if !table.resize(capacity) {
-            return false;
-        }
+        let capacity = bucket_capacity(table.len).ok_or(AllocationError::CapacityOverflow)?;
+        table.resize(capacity)?;
     }
     update(node, |links| links.bucket_next = None);
     let head = table.bucket_mut(entry(node).hash);
@@ -310,7 +306,7 @@ fn table_insert(table: &mut HashTable, node: HashKeyRef) -> bool {
     }
     table.len = table.len.wrapping_add(1);
     table.modified();
-    true
+    Ok(())
 }
 
 // Removes a node that is in the table.
@@ -335,7 +331,8 @@ fn table_remove(table: &mut HashTable, node: HashKeyRef) {
     table.modified();
     if table.len < table.capacity >> 2 {
         if let Some(capacity) = bucket_capacity(table.len) {
-            table.resize(capacity);
+            // Shrinking is optional; retain the existing buckets if it cannot allocate.
+            let _ = table.resize(capacity);
         }
     }
 }
@@ -991,7 +988,7 @@ impl Gc<HashObject> {
             // A local allocation miss must retry after releasing the
             // table. No callback or collection can observe half a link.
             let node = allocate_entry(key, value, hash, Some(&guard))?;
-            if !table_insert(table, node) {
+            if table_insert(table, node).is_err() {
                 return None;
             }
             self.with_list(|head| link_key(head, node));
@@ -1011,7 +1008,12 @@ impl Gc<HashObject> {
             return Some(Some(old));
         }
         if let Some(value) = store {
-            if self.iterating() || !table.push_small(HashEntry { key, value, hash }) {
+            if self.iterating() {
+                return None;
+            }
+            // Allocation misses retry through the checked slow path after
+            // releasing local access, just like cell allocation misses above.
+            if table.push_small(HashEntry { key, value, hash }).ok()? == SmallInsert::NeedsBuckets {
                 return None;
             }
         }
@@ -1131,9 +1133,7 @@ impl Gc<HashObject> {
             core::hint::black_box(self.as_ptr());
             core::hint::black_box(&head);
             let Some(node) = node else { return crate::errors::raise_no_memory() };
-            if !table_insert(&mut table, node) {
-                return crate::errors::raise_no_memory();
-            }
+            table_insert(&mut table, node)?;
             link_key(&mut head, node);
             index = index.wrapping_add(1);
         }
@@ -1143,20 +1143,18 @@ impl Gc<HashObject> {
     }
 
     // The caller has ruled out an existing key under the lock.
-    fn insert_new(&self, env: crate::env::EnvRef, key: Value, value: Value, hash: usize) -> RubyResult<()> {
+    fn insert_new(&self, _env: crate::env::EnvRef, key: Value, value: Value, hash: usize) -> RubyResult<()> {
         let _lock = self.lock_table();
-        let inserted = self.with_table(|table| table.push_small(HashEntry { key, value, hash }));
-        if inserted {
+        let inserted = self.with_table(|table| table.push_small(HashEntry { key, value, hash }))?;
+        if inserted == SmallInsert::Inserted {
             return Ok(());
         }
         self.expand()?;
         let Some(entry) = allocate_entry(key, value, hash, None) else {
-            return insert_error(env, true);
+            return crate::errors::raise_no_memory();
         };
         // Publish the bucket and insertion order together, without callbacks.
-        if !self.with_table(|table| table_insert(table, entry)) {
-            return insert_error(env, true);
-        }
+        self.with_table(|table| table_insert(table, entry))?;
         self.with_list(|head| link_key(head, entry));
         Ok(())
     }
@@ -1218,7 +1216,7 @@ impl Gc<HashObject> {
             }
         }
         if self.iterating() {
-            return insert_error(env, false).map(|()| false);
+            return iteration_error(env).map(|()| false);
         }
         self.insert_new(env, key, value, hash)?;
         Ok(true)
@@ -1266,7 +1264,7 @@ impl Gc<HashObject> {
         changed
     }
 
-    fn reserve(&self, entries: usize) -> bool {
+    fn reserve(&self, entries: usize) -> AllocationResult<()> {
         let _lock = self.lock_table();
         self.with_table(|table| table.reserve(entries))
     }
@@ -1389,13 +1387,8 @@ fn call_key_hash(env: crate::env::EnvRef, key: Value) -> RubyResult<u64> {
     Ok(folded)
 }
 
-fn insert_error(env: crate::env::EnvRef, out_of_memory: bool) -> RubyResult<()> {
-    use crate::errors::{raise, Part};
-    if out_of_memory {
-        raise(env, c"NoMemoryError", &[Part::Text(b"failed to allocate memory")])
-    } else {
-        raise(env, c"RuntimeError", &[Part::Text(b"can't add a new key into hash during iteration")])
-    }
+fn iteration_error(env: crate::env::EnvRef) -> RubyResult<()> {
+    crate::errors::raise(env, c"RuntimeError", &[crate::errors::Part::Text(b"can't add a new key into hash during iteration")])
 }
 
 // The hash must be a live HashObject across callbacks.
@@ -1781,9 +1774,7 @@ crate::rust_method::rust_method!(nat_rust_hash_initialize, |env, h, args, keywor
             return crate::integer_methods::integer_error(env, c"RangeError", c"bignum too big to convert into 'long'");
         };
         if size > 0 {
-            if !hash_of(env, h)?.reserve(size as usize) {
-                return crate::integer_methods::integer_error(env, c"NoMemoryError", c"failed to allocate memory");
-            }
+            hash_of(env, h)?.reserve(size as usize)?;
         }
     }
     if !block.is_null() {
