@@ -722,7 +722,7 @@ unsafe extern "C" fn nat_llvm_method_defined_checked(
 ) -> Status {
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
-        let hook = unsafe { intern_c_name(c"respond_to?".as_ptr()) }?;
+        let hook = crate::value::intern_method_name(c"respond_to?")?;
         if crate::value::nat_rust_value_respond_to(env, receiver, name, hook, include_all != 0)?.is_truthy() {
             Ok(Value::NIL)
         } else {
@@ -785,11 +785,11 @@ unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_c
         fn strlen(text: *const c_char) -> usize;
     }
     let outcome = (|| {
-        let name = unsafe { intern_c_name(c"$0".as_ptr()) }?;
+        let name = crate::value::intern_method_name(c"$0")?;
         let value = unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
         let global = crate::global_env::global_env();
         let binding = crate::env::new_binding(env, Value::from_bits(global.main_obj() as u64))?;
-        let constant = unsafe { intern_c_name(c"TOPLEVEL_BINDING".as_ptr()) }?;
+        let constant = crate::value::intern_method_name(c"TOPLEVEL_BINDING")?;
         let object = Value::from_bits(global.class(crate::object::BuiltinClass::Object) as u64);
         let _lock = crate::gc::GcLock::new();
         crate::constant::nat_rust_assign_constant_locked(None, object, constant.to_bits() as *mut c_void, binding)?;
@@ -2555,27 +2555,4 @@ unsafe extern "C" fn nat_llvm_repl_eval(env: crate::env::EnvRef, result: &mut Va
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
     finish_program(env, status, payload, result, false)
-}
-
-/// Checks a built-in Ruby file's initializer at startup. A failure means
-/// the runtime is broken, so it is reported and the process aborts.
-///
-/// # Safety
-///
-/// `name` is NUL-terminated and `payload` is the initializer's outcome.
-pub(crate) unsafe fn nat_rust_init_builtin_file(name: *const c_char, status: Status, payload: u64) {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-        fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
-    }
-    if matches!(status, Status::Ok) {
-        return;
-    }
-    unsafe {
-        crate::errors::write_stderr(b"[FATAL] the built-in file ");
-        write(2, name.cast(), strlen(name));
-        crate::errors::write_stderr(b".rb failed to load\n");
-    }
-    let _ = payload;
-    crate::abort()
 }

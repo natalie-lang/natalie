@@ -194,12 +194,15 @@ fn set_arguments(env: crate::env::EnvRef, argc: c_int, argv: *const *const core:
 // Runs each built-in Ruby file (src/*.rb) at startup.
 fn load_builtin_files(env: crate::env::EnvRef) {
     let main = Value::from_bits(crate::global_env::global_env().main_obj() as u64);
-    let mut index = 0;
-    while let Some(&(name, initializer)) = crate::builtin_files::BUILTIN_FILES.get(index) {
+    for &(name, initializer) in &crate::builtin_files::BUILTIN_FILES {
         let mut outcome = 0;
         let status = unsafe { initializer(env, main, &mut outcome) };
-        unsafe { crate::llvm_runtime::nat_rust_init_builtin_file(name.as_ptr(), status, outcome) };
-        index = index.wrapping_add(1);
+        if !matches!(status, crate::Status::Ok) {
+            crate::errors::write_stderr(b"[FATAL] the built-in file ");
+            crate::errors::write_stderr(name.to_bytes());
+            crate::errors::write_stderr(b".rb failed to load\n");
+            crate::abort();
+        }
     }
 }
 
