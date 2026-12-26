@@ -158,7 +158,6 @@ extern "C" {
     fn nat_init_stack_sizes();
     fn nat_init_process_title(argc: c_int, argv: *const *const core::ffi::c_char);
     fn nat_terminate_with_signal(signal: c_int);
-    fn strlen(text: *const core::ffi::c_char) -> usize;
 }
 
 /// `--profile-app`: record a profile and write it at exit.
@@ -169,7 +168,7 @@ const PRINT_OBJECTS: u32 = 2;
 type ProgramEntry = unsafe extern "C" fn(crate::env::EnvRef, Value, &mut u64) -> crate::Status;
 
 fn argument_string(text: *const core::ffi::c_char) -> RubyResult<Value> {
-    unsafe { crate::string_object::string_from_bytes(text.cast(), strlen(text), crate::string_object::utf8_encoding()) }
+    unsafe { crate::ext::string_from_c_ptr(text) }
 }
 
 // Initializes the command-line arguments and input globals.

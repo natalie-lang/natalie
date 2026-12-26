@@ -781,12 +781,9 @@ unsafe extern "C" fn nat_llvm_integer(digits: *const c_char) -> u64 {
 /// `env` is the main frame and `path` NUL-terminated.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_char) {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     let outcome = (|| {
         let name = crate::value::intern_method_name(c"$0")?;
-        let value = unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
+        let value = unsafe { crate::ext::string_from_c_ptr(path) }?;
         let global = crate::global_env::global_env();
         let binding = crate::env::new_binding(env, Value::from_bits(global.main_obj() as u64))?;
         let constant = crate::value::intern_method_name(c"TOPLEVEL_BINDING")?;
@@ -812,15 +809,11 @@ unsafe extern "C" fn nat_llvm_warn_checked(
     verbose: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     checked(payload, || {
         if verbose != 0 && !crate::global_env::global_env().verbose() {
             return Ok(Value::NIL);
         }
-        let text =
-            unsafe { crate::string_object::string_from_bytes(message.cast(), strlen(message), crate::string_object::utf8_encoding()) }?;
+        let text = unsafe { crate::ext::string_from_c_ptr(message) }?;
         crate::send_with_arguments(env, receiver, c"warn", &[text])
     })
 }
@@ -1179,9 +1172,6 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
     kind: *const c_char,
     payload: &mut u64,
 ) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     let mut defined = false;
     let status = checked_status(|| nat_rust_probe_defined(env, receiver, args, block, probe, frame, payload, &mut defined));
     if !matches!(status, Status::Ok) {
@@ -1191,8 +1181,7 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
         if !defined {
             return Ok(Value::NIL);
         }
-        let description =
-            unsafe { crate::string_object::string_from_bytes(kind.cast(), strlen(kind), crate::string_object::utf8_encoding()) }?;
+        let description = unsafe { crate::ext::string_from_c_ptr(kind) }?;
         crate::object::nat_rust_freeze_value(description);
         Ok(description)
     })
@@ -2048,9 +2037,6 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
     function: LlvmCheckedFn,
     payload: &mut u64,
 ) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     checked_status(|| {
         let prepared = (|| {
             let global = crate::global_env::global_env();
@@ -2066,8 +2052,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
                 );
             };
             let name = unsafe { intern_c_name(name) }?;
-            let path =
-                unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
+            let path = unsafe { crate::ext::string_from_c_ptr(path) }?;
             Ok((owner, name, path))
         })();
         let (owner, name, path) = match prepared {

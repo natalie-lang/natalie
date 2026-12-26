@@ -5392,7 +5392,6 @@ crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, arg
 
 extern "C" {
     fn crypt(key: *const core::ffi::c_char, salt: *const core::ffi::c_char) -> *mut core::ffi::c_char;
-    fn strlen(text: *const core::ffi::c_char) -> usize;
 }
 
 fn replace_contents(env: crate::env::EnvRef, string: Value, result: Value) -> RubyResult<Value> {
@@ -5439,7 +5438,7 @@ crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _| {
     if crypted.is_null() {
         return crate::errors::raise_last_errno(env);
     }
-    unsafe { string_from_bytes(crypted.cast(), strlen(crypted), crate::encoding::nat_rust_undump_utf8_encoding()) }
+    unsafe { crate::ext::string_from_c_ptr(crypted) }
 });
 
 crate::rust_call::rust_call!(nat_rust_cgi_to_str, |env, _, args| {
