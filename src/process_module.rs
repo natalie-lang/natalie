@@ -2,7 +2,7 @@
 
 use crate::object::Gc;
 use crate::{
-    byte_buffer::Bytes,
+    byte_buffer::{ByteResult, Bytes},
     rust_call::rust_call,
     send_with_arguments, send_without_arguments,
     symbol_object::SymbolRef,
@@ -64,15 +64,16 @@ impl StringList {
         Self { bytes: Bytes::new(), count: 0 }
     }
 
-    fn push(&mut self, bytes: &[u8]) {
-        self.bytes.extend(bytes);
-        self.bytes.push(0);
+    fn push(&mut self, bytes: &[u8]) -> ByteResult<()> {
+        self.bytes.extend(bytes)?;
+        self.bytes.push(0)?;
         self.count = self.count.wrapping_add(1);
+        Ok(())
     }
 
     fn pointers(&self) -> RubyResult<Vec<*const c_char>> {
         let mut pointers = Vec::new();
-        if self.bytes.failed || pointers.try_reserve_exact(self.count.saturating_add(1)).is_err() {
+        if pointers.try_reserve_exact(self.count.saturating_add(1)).is_err() {
             return crate::errors::raise_no_memory();
         }
         for word in self.bytes.split_inclusive(|&byte| byte == 0).take(self.count) {
@@ -96,8 +97,8 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
         let name_bytes = &name_bytes_copy;
         if name_bytes.contains(&b'=') {
             let mut message = Bytes::new();
-            message.extend(b"environment name contains a equal : ");
-            message.extend(name_bytes);
+            message.extend(b"environment name contains a equal : ")?;
+            message.extend(name_bytes)?;
             crate::array_packer::argument_error_bytes(env, &message)?;
         }
         if name_bytes.contains(&0) {
@@ -117,22 +118,23 @@ fn environment(env: crate::env::EnvRef, hash: Value) -> RubyResult<StringList> {
     }
 
     let mut list = StringList::new();
-    {
+    (|| -> ByteResult<()> {
         let lock = crate::gc::GcLock::new();
         for pair in crate::env_object::entries(&lock) {
             let name = pair.split(|&byte| byte == b'=').next().unwrap_or_default();
             if !overrides.contains_key(name) {
-                list.push(pair);
+                list.push(pair)?;
             }
         }
-    }
+        Ok(())
+    })()?;
     for (name, value) in overrides {
         let Some(value) = value else { continue };
         let mut combined = Bytes::new();
-        combined.extend(&name);
-        combined.push(b'=');
-        combined.extend(&value);
-        list.push(&combined);
+        combined.extend(&name)?;
+        combined.push(b'=')?;
+        combined.extend(&value)?;
+        list.push(&combined)?;
     }
     Ok(list)
 }
@@ -190,13 +192,13 @@ impl Command {
             first.contains(&b'=') || shell_reserved(first) || bytes.iter().any(|byte| b"*?{}[]<>()~&|\\$;'\"`\n#".contains(byte));
         let mut words = StringList::new();
         if use_shell {
-            words.push(b"sh");
-            words.push(b"-c");
-            words.push(&bytes);
+            words.push(b"sh")?;
+            words.push(b"-c")?;
+            words.push(&bytes)?;
         } else {
-            words.push(first);
+            words.push(first)?;
             for part in parts {
-                words.push(part);
+                words.push(part)?;
             }
         }
         Ok(Self { words, use_shell })
@@ -323,7 +325,7 @@ fn spawn_options(env: crate::env::EnvRef, options: Value, retained_ios: &Gc<Arra
     let mut redirects = BTreeMap::new();
     let mut destinations = BTreeSet::new();
     let mut result = SpawnOptions::default();
-    let mut descriptor = |key| {
+    let mut descriptor = |key| -> RubyResult<i32> {
         let Some(destination) = spawn_descriptor(env, key, retained_ios)? else {
             argument_error(env, b"unsupported spawn option or descriptor")?;
             return Ok(0);
@@ -427,7 +429,7 @@ pub(crate) fn spawn(env: crate::env::EnvRef, args: crate::rust_method::MethodArg
         while index < count {
             let word = coerce_value(env, args.get(index), ValueConversion::String)?;
             let bytes = string_bytes(word);
-            words.push(&bytes);
+            words.push(&bytes)?;
             index = index.wrapping_add(1);
         }
         Command { words, use_shell: false }

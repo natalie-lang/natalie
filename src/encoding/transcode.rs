@@ -4,7 +4,7 @@
 // Unicode, then to the destination encoding. The converter in converter.rs
 // keeps the buffers and error state; this loop reports what to record.
 
-use crate::byte_buffer::Bytes;
+use crate::byte_buffer::{ByteResult, Bytes};
 
 // The Encoding::Converter flag constants.
 pub(super) const INVALID_REPLACE: i32 = 0x2;
@@ -62,21 +62,23 @@ pub(super) struct ConvertState {
     pub(super) marker: i64,
 }
 
-pub(super) fn append(output: *mut Bytes, bytes: *const u8, length: usize) {
+pub(super) fn append(output: *mut Bytes, bytes: *const u8, length: usize) -> ByteResult<()> {
     let output = unsafe { &mut *output };
     let mut index: usize = 0;
     while index < length {
-        output.push(unsafe { bytes.wrapping_add(index).read() });
+        output.push(unsafe { bytes.wrapping_add(index).read() })?;
         index = index.wrapping_add(1);
     }
+    Ok(())
 }
 
-fn append_text(output: *mut Bytes, text: &[u8]) {
-    append(output, text.as_ptr(), text.len());
+fn append_text(output: *mut Bytes, text: &[u8]) -> ByteResult<()> {
+    append(output, text.as_ptr(), text.len())?;
+    Ok(())
 }
 
 // Writes `&#xHEX;` with uppercase digits.
-fn append_numeric_entity(output: *mut Bytes, codepoint: i64) {
+fn append_numeric_entity(output: *mut Bytes, codepoint: i64) -> ByteResult<()> {
     let mut buffer = [0u8; 16];
     let mut digits = [0u8; 8];
     let mut count: usize = 0;
@@ -107,7 +109,8 @@ fn append_numeric_entity(output: *mut Bytes, codepoint: i64) {
         push(digits.get(count).copied().unwrap_or(b'0'));
     }
     push(b';');
-    append(output, buffer.as_ptr(), length);
+    append(output, buffer.as_ptr(), length)?;
+    Ok(())
 }
 
 fn is_marker(value: i64) -> bool {
@@ -118,7 +121,7 @@ fn is_marker(value: i64) -> bool {
 ///
 /// The request describes readable input and replacement bytes and a live
 /// output buffer. `position` and `state` are writable.
-unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ConvertResult {
+unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ByteResult<ConvertResult> {
     let ConvertRequest { source, destination, flags, convert_flags, input, input_length, output, .. } = *request;
     let input = unsafe { super::raw_slice(input, input_length) };
     let replace = || append(output, request.replacement, request.replacement_length);
@@ -139,16 +142,16 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
             record(state, DECODE_ERROR, start, decoded.length);
             if expected > decoded.length && *position >= input_length {
                 if convert_flags & PARTIAL_INPUT != 0 {
-                    return ConvertResult::SourceBufferEmpty;
+                    return Ok(ConvertResult::SourceBufferEmpty);
                 }
                 if flags & INVALID_REPLACE != 0 {
-                    replace();
+                    replace()?;
                     continue;
                 }
-                return ConvertResult::IncompleteInput;
+                return Ok(ConvertResult::IncompleteInput);
             }
             if flags & INVALID_REPLACE != 0 {
-                replace();
+                replace()?;
                 continue;
             }
             // A lead byte that expected more bytes stopped at a byte that
@@ -159,22 +162,22 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
                 state.readagain_length = unit;
                 *position = position.wrapping_add(unit);
             }
-            return ConvertResult::InvalidByteSequence;
+            return Ok(ConvertResult::InvalidByteSequence);
         }
 
         let mut unicode = super::to_unicode(source, decoded.codepoint);
         if is_marker(unicode) {
             state.marker = unicode;
-            return ConvertResult::Unimplemented;
+            return Ok(ConvertResult::Unimplemented);
         }
         if unicode < 0 {
             if flags & UNDEF_REPLACE != 0 {
-                replace();
+                replace()?;
                 continue;
             }
             record(state, DECODE_ERROR, start, decoded.length);
             state.error_codepoint = decoded.codepoint;
-            return ConvertResult::UndefinedConversion;
+            return Ok(ConvertResult::UndefinedConversion);
         }
 
         if unicode == '\n' as i64 {
@@ -182,7 +185,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
                 let carriage_return = super::from_unicode(destination, '\r' as i64);
                 let mut bytes = [0u8; 4];
                 let size = super::encode(destination, carriage_return, &mut bytes);
-                append(output, bytes.as_ptr(), size);
+                append(output, bytes.as_ptr(), size)?;
             } else if flags & CR_NEWLINE != 0 {
                 unicode = '\r' as i64;
             }
@@ -210,7 +213,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
                 _ => None,
             };
             if let Some(entity) = entity {
-                append_text(output, entity);
+                append_text(output, entity)?;
                 continue;
             }
         }
@@ -218,51 +221,47 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
         let target = super::from_unicode(destination, unicode);
         if is_marker(target) {
             state.marker = target;
-            return ConvertResult::Unimplemented;
+            return Ok(ConvertResult::Unimplemented);
         }
         if target < 0 {
             if flags & UNDEF_REPLACE != 0 {
-                replace();
+                replace()?;
                 continue;
             }
             if flags & (XML_TEXT | XML_ATTR_CONTENT) != 0 {
-                append_numeric_entity(output, unicode);
+                append_numeric_entity(output, unicode)?;
                 continue;
             }
             record(state, ENCODE_ERROR, start, decoded.length);
             state.error_codepoint = unicode;
-            return ConvertResult::UndefinedConversion;
+            return Ok(ConvertResult::UndefinedConversion);
         }
 
         let mut bytes = [0u8; 4];
         let size = super::encode(destination, target, &mut bytes);
         if size == 0 {
             state.marker = 0;
-            return ConvertResult::Unimplemented;
+            return Ok(ConvertResult::Unimplemented);
         }
         let produced = unsafe { (*output).len() }.wrapping_add(size);
         if request.max_output >= 0 && produced as isize > request.max_output {
             state.pending = bytes;
             state.pending_length = size;
-            return ConvertResult::DestinationBufferFull;
+            return Ok(ConvertResult::DestinationBufferFull);
         }
-        append(output, bytes.as_ptr(), size);
+        append(output, bytes.as_ptr(), size)?;
         if convert_flags & AFTER_OUTPUT != 0 {
-            return ConvertResult::AfterOutput;
+            return Ok(ConvertResult::AfterOutput);
         }
     }
 
-    if convert_flags & PARTIAL_INPUT != 0 {
-        ConvertResult::SourceBufferEmpty
-    } else {
-        ConvertResult::Finished
-    }
+    Ok(if convert_flags & PARTIAL_INPUT != 0 { ConvertResult::SourceBufferEmpty } else { ConvertResult::Finished })
 }
 
 /// # Safety
 ///
 /// See `convert`.
-pub(super) unsafe fn transcode(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ConvertResult {
+pub(super) unsafe fn transcode(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ByteResult<ConvertResult> {
     *state = ConvertState {
         error_phase: NO_ERROR,
         error_start: 0,
@@ -298,7 +297,7 @@ pub(super) unsafe fn transcode_directly(
     length: usize,
     output: *mut Bytes,
     marker: &mut i64,
-) -> DirectOutcome {
+) -> ByteResult<DirectOutcome> {
     let input = unsafe { super::raw_slice(input, length) };
     let mut position = 0;
     while position < length {
@@ -307,24 +306,24 @@ pub(super) unsafe fn transcode_directly(
             break;
         }
         if !decoded.valid || decoded.codepoint < 0 {
-            return DirectOutcome::InvalidByteSequence;
+            return Ok(DirectOutcome::InvalidByteSequence);
         }
         let unicode = super::to_unicode(source, decoded.codepoint);
         let target = if unicode < 0 { unicode } else { super::from_unicode(destination, unicode) };
         if is_marker(target) {
             *marker = target;
-            return DirectOutcome::Unimplemented;
+            return Ok(DirectOutcome::Unimplemented);
         }
         if target < 0 {
-            return DirectOutcome::UndefinedConversion;
+            return Ok(DirectOutcome::UndefinedConversion);
         }
         let mut bytes = [0u8; 4];
         let size = super::encode(destination, target, &mut bytes);
         if size == 0 {
             *marker = 0;
-            return DirectOutcome::Unimplemented;
+            return Ok(DirectOutcome::Unimplemented);
         }
-        append(output, bytes.as_ptr(), size);
+        append(output, bytes.as_ptr(), size)?;
     }
-    DirectOutcome::Converted
+    Ok(DirectOutcome::Converted)
 }

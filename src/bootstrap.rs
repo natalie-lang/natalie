@@ -511,18 +511,19 @@ fn build(boot: &Boot) -> RubyResult<()> {
     let revision = boot.frozen_string(revision_text)?;
     // Built from bytes: no methods exist yet.
     let mut text = crate::byte_buffer::Bytes::new();
-    let append = |text: &mut crate::byte_buffer::Bytes, source: &CStr, limit: usize| {
+    let append = |text: &mut crate::byte_buffer::Bytes, source: &CStr, limit: usize| -> crate::byte_buffer::ByteResult<()> {
         for &byte in source.to_bytes().iter().take(limit) {
-            text.push(byte);
+            text.push(byte)?;
         }
+        Ok(())
     };
-    append(&mut text, c"natalie (like ruby 4.0.0) (", usize::MAX);
-    append(&mut text, release_date_text, usize::MAX);
-    append(&mut text, c" revision ", usize::MAX);
-    append(&mut text, revision_text, 10);
-    append(&mut text, c") [", usize::MAX);
-    append(&mut text, platform_text, usize::MAX);
-    append(&mut text, c"]", usize::MAX);
+    append(&mut text, c"natalie (like ruby 4.0.0) (", usize::MAX)?;
+    append(&mut text, release_date_text, usize::MAX)?;
+    append(&mut text, c" revision ", usize::MAX)?;
+    append(&mut text, revision_text, 10)?;
+    append(&mut text, c") [", usize::MAX)?;
+    append(&mut text, platform_text, usize::MAX)?;
+    append(&mut text, c"]", usize::MAX)?;
     let description = crate::string_object::string_from_slice(&text[..], crate::string_object::utf8_encoding())?;
     crate::object::nat_rust_freeze_value(description);
     boot.const_set(object, c"RUBY_DESCRIPTION", description)?;

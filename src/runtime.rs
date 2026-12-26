@@ -109,6 +109,17 @@ pub enum RubyExit {
     Throw(u64),
 }
 
+// Buffer allocation failures become Ruby exceptions only when crossing back
+// into Ruby code, after any native storage borrows have been released.
+impl From<alloc::collections::TryReserveError> for RubyExit {
+    fn from(_: alloc::collections::TryReserveError) -> Self {
+        match crate::errors::raise_no_memory::<core::convert::Infallible>() {
+            Err(exit) => exit,
+            Ok(never) => match never {},
+        }
+    }
+}
+
 pub type RubyResult<T> = Result<T, RubyExit>;
 
 use crate::gc::{nat_rust_visit_cell, nat_rust_visit_value};

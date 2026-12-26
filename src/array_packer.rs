@@ -2,7 +2,7 @@
 
 use crate::object::Gc;
 use crate::{
-    byte_buffer::Bytes,
+    byte_buffer::{ByteResult, Bytes},
     float_object::float_operand,
     integer_methods::{integer_float, integer_ratio_to_float},
     rational_object::rational_parts,
@@ -153,10 +153,11 @@ fn next_token(directives: &mut Directives<'_>) -> Option<PackToken> {
 /// ArgumentError for a directive pack or unpack doesn't know, quoting
 /// unprintable bytes the way MRI's rb_str_quote_unprintable does.
 pub(crate) fn unknown_pack_directive(env: crate::env::EnvRef, directives: Value, directive: i8, unpack: bool) -> RubyResult<()> {
-    fn hex(output: &mut crate::byte_buffer::Bytes, byte: u8) {
+    fn hex(output: &mut Bytes, byte: u8) -> ByteResult<()> {
         const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
-        output.push(DIGITS.get((byte >> 4) as usize).copied().unwrap_or(b'0'));
-        output.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
+        output.push(DIGITS.get((byte >> 4) as usize).copied().unwrap_or(b'0'))?;
+        output.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'))?;
+        Ok(())
     }
     let mut quoted = crate::byte_buffer::Bytes::new();
     let directives_copy = crate::string_object::string_to_vec(directives.to_bits() as *mut c_void);
@@ -175,26 +176,26 @@ pub(crate) fn unknown_pack_directive(env: crate::env::EnvRef, directives: Value,
             _ => b"",
         };
         if !escape.is_empty() {
-            quoted.extend(escape);
+            quoted.extend(escape)?;
         } else if byte < 0x20 {
-            quoted.extend(b"\\u00");
-            hex(&mut quoted, byte);
+            quoted.extend(b"\\u00")?;
+            hex(&mut quoted, byte)?;
         } else if byte >= 0x80 {
-            quoted.extend(b"\\x");
-            hex(&mut quoted, byte);
+            quoted.extend(b"\\x")?;
+            hex(&mut quoted, byte)?;
         } else {
-            quoted.push(byte);
+            quoted.push(byte)?;
         }
     }
     let byte = directive as u8;
     let mut name = crate::byte_buffer::Bytes::new();
     if (0x20..0x7f).contains(&byte) {
-        name.push(byte);
+        name.push(byte)?;
     } else {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        name.extend(b"\\x");
-        name.push(DIGITS.get((byte >> 4) as usize).copied().unwrap_or(b'0'));
-        name.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'));
+        name.extend(b"\\x")?;
+        name.push(DIGITS.get((byte >> 4) as usize).copied().unwrap_or(b'0'))?;
+        name.push(DIGITS.get((byte & 15) as usize).copied().unwrap_or(b'0'))?;
     }
     use crate::errors::{raise, Part};
     raise(
@@ -299,40 +300,43 @@ impl StringPacker<'_> {
         self.source.get(index).copied().unwrap_or(0)
     }
 
-    fn repeat(&mut self, token: &PackToken, mut step: impl FnMut(&mut Self)) {
+    fn repeat(&mut self, token: &PackToken, mut step: impl FnMut(&mut Self) -> ByteResult<()>) -> ByteResult<()> {
         if token.star {
             while !self.at_end() {
-                step(self);
+                step(self)?;
             }
         } else if token.count != -1 {
             let mut remaining = token.count;
             while remaining > 0 {
-                step(self);
+                step(self)?;
                 remaining = remaining.wrapping_sub(1);
             }
         } else {
-            step(self);
+            step(self)?;
         }
+        Ok(())
     }
 
-    fn pack_byte(&mut self, padding: u8) {
+    fn pack_byte(&mut self, padding: u8) -> ByteResult<()> {
         let byte = if self.at_end() { padding } else { self.next() };
-        self.output.push(byte);
+        self.output.push(byte)?;
+        Ok(())
     }
 
-    fn pack_bit(&mut self, most_significant_first: bool) {
+    fn pack_bit(&mut self, most_significant_first: bool) -> ByteResult<()> {
         if self.at_end() {
-            return;
+            return Ok(());
         }
         let position = (self.index % 8) as u32;
         let bit = self.next() & 1;
         let previous = if position > 0 { self.output.pop() } else { 0 };
         let shift = if most_significant_first { 7u32.wrapping_sub(position) } else { position };
         let mask = if bit == 1 { 1u8.rotate_left(shift) } else { 0 };
-        self.output.push(previous | mask);
+        self.output.push(previous | mask)?;
+        Ok(())
     }
 
-    fn pack_nibble(&mut self, high_first: bool) {
+    fn pack_nibble(&mut self, high_first: bool) -> ByteResult<()> {
         let first = self.index % 2 == 0;
         let nibble = hex_nibble(self.next());
         let byte = match (first, high_first) {
@@ -341,49 +345,52 @@ impl StringPacker<'_> {
             (false, true) => nibble | self.output.pop(),
             (false, false) => nibble << 4 | self.output.pop(),
         };
-        self.output.push(byte);
+        self.output.push(byte)?;
+        Ok(())
     }
 
-    fn pack_quoted_printable(&mut self, token: &PackToken) {
+    fn pack_quoted_printable(&mut self, token: &PackToken) -> ByteResult<()> {
         let limit = if token.star || token.count <= 1 { 72 } else { token.count as usize };
         let mut line: usize = 0;
         for (index, &byte) in self.source.iter().enumerate() {
             if byte == b'\t' || byte == b'\n' || ((0x20..0x7F).contains(&byte) && byte != b'=') {
-                self.output.push(byte);
+                self.output.push(byte)?;
                 line = if byte == b'\n' { 0 } else { line.wrapping_add(1) };
             } else {
-                self.output.extend(&[b'=', upper_hex(byte >> 4), upper_hex(byte & 0xF)]);
+                self.output.extend(&[b'=', upper_hex(byte >> 4), upper_hex(byte & 0xF)])?;
                 line = line.wrapping_add(3);
             }
             let next = index.wrapping_add(1);
             let end_of_line = matches!(self.source.get(next), None | Some(b'\n'));
             if (byte == b'\t' || byte == b' ') && end_of_line {
-                self.output.extend(b"=\n");
+                self.output.extend(b"=\n")?;
                 line = 0;
             }
             if line > limit {
-                self.output.extend(b"=\n");
+                self.output.extend(b"=\n")?;
                 line = 0;
             }
         }
         if line > 0 {
-            self.output.extend(b"=\n");
+            self.output.extend(b"=\n")?;
         }
+        Ok(())
     }
 
-    fn pack_base64(&mut self, token: &PackToken) {
+    fn pack_base64(&mut self, token: &PackToken) -> ByteResult<()> {
         if self.source.is_empty() {
-            return;
+            return Ok(());
         }
         let count = if !token.star && (token.count == 0 || token.count >= 3) { token.count as usize } else { 45 };
         let per_line = (count / 3).wrapping_mul(4);
         let mut pushed: usize = 0;
-        let mut emit = |output: &mut Bytes, byte: u8| {
+        let mut emit = |output: &mut Bytes, byte: u8| -> ByteResult<()> {
             pushed = pushed.wrapping_add(1);
-            output.push(byte);
+            output.push(byte)?;
             if pushed.checked_rem(per_line) == Some(0) {
-                output.push(b'\n');
+                output.push(b'\n')?;
             }
+            Ok(())
         };
         while !self.at_end() {
             let available = self.source.len().wrapping_sub(self.index);
@@ -391,17 +398,18 @@ impl StringPacker<'_> {
             let second = self.next() as u32;
             let third = self.next() as u32;
             let bits = first << 16 | second << 8 | third;
-            emit(self.output, base64_character(bits >> 18));
-            emit(self.output, base64_character(bits >> 12));
-            emit(self.output, if available >= 2 { base64_character(bits >> 6) } else { b'=' });
-            emit(self.output, if available >= 3 { base64_character(bits) } else { b'=' });
+            emit(self.output, base64_character(bits >> 18))?;
+            emit(self.output, base64_character(bits >> 12))?;
+            emit(self.output, if available >= 2 { base64_character(bits >> 6) } else { b'=' })?;
+            emit(self.output, if available >= 3 { base64_character(bits) } else { b'=' })?;
         }
         if count > 0 && self.output.len() > self.start && self.output.last() != Some(b'\n') {
-            self.output.push(b'\n');
+            self.output.push(b'\n')?;
         }
+        Ok(())
     }
 
-    fn pack_uuencoded(&mut self, token: &PackToken) {
+    fn pack_uuencoded(&mut self, token: &PackToken) -> ByteResult<()> {
         let fixed = !token.star && token.count > 2;
         let count = if fixed {
             let count = token.count as usize;
@@ -422,46 +430,48 @@ impl StringPacker<'_> {
                     uu_character(first << 4 | second >> 4),
                     uu_character(second << 2 | third >> 6),
                     uu_character(third),
-                ]);
+                ])?;
             }
             let length = if fixed { consumed(self) } else { count.min(consumed(self)) };
-            self.output.insert(line_start, uu_character(length as u8));
-            self.output.push(b'\n');
+            self.output.insert(line_start, uu_character(length as u8))?;
+            self.output.push(b'\n')?;
         }
+        Ok(())
     }
 
-    fn pack(&mut self, token: &PackToken, pointer: usize) {
+    fn pack(&mut self, token: &PackToken, pointer: usize) -> ByteResult<()> {
         match token.directive as u8 {
-            b'a' => self.repeat(token, |packer| packer.pack_byte(0)),
-            b'A' => self.repeat(token, |packer| packer.pack_byte(b' ')),
-            b'b' => self.repeat(token, |packer| packer.pack_bit(false)),
-            b'B' => self.repeat(token, |packer| packer.pack_bit(true)),
-            b'h' => self.repeat(token, |packer| packer.pack_nibble(false)),
-            b'H' => self.repeat(token, |packer| packer.pack_nibble(true)),
-            b'M' => self.pack_quoted_printable(token),
-            b'm' => self.pack_base64(token),
-            b'u' => self.pack_uuencoded(token),
+            b'a' => self.repeat(token, |packer| packer.pack_byte(0))?,
+            b'A' => self.repeat(token, |packer| packer.pack_byte(b' '))?,
+            b'b' => self.repeat(token, |packer| packer.pack_bit(false))?,
+            b'B' => self.repeat(token, |packer| packer.pack_bit(true))?,
+            b'h' => self.repeat(token, |packer| packer.pack_nibble(false))?,
+            b'H' => self.repeat(token, |packer| packer.pack_nibble(true))?,
+            b'M' => self.pack_quoted_printable(token)?,
+            b'm' => self.pack_base64(token)?,
+            b'u' => self.pack_uuencoded(token)?,
             b'P' | b'p' => {
                 let mut position = 0;
                 while position < POINTER_SIZE {
                     let byte_index = if NATIVE_LITTLE_ENDIAN { position } else { POINTER_SIZE.wrapping_sub(1).wrapping_sub(position) };
-                    self.output.push((pointer.rotate_right(byte_index.wrapping_mul(8) as u32) & 0xFF) as u8);
+                    self.output.push((pointer.rotate_right(byte_index.wrapping_mul(8) as u32) & 0xFF) as u8)?;
                     position = position.wrapping_add(1);
                 }
             }
             _ => {
                 if token.star {
                     while !self.at_end() {
-                        self.pack_byte(0);
+                        self.pack_byte(0)?;
                     }
                     if self.output.len() == self.start || self.output.last() != Some(0) {
-                        self.output.push(0);
+                        self.output.push(0)?;
                     }
                 } else {
-                    self.repeat(token, |packer| packer.pack_byte(0));
+                    self.repeat(token, |packer| packer.pack_byte(0))?;
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -488,17 +498,18 @@ fn is_negative(value: Value) -> bool {
     crate::bignum::limbs(&value).1
 }
 
-fn push_word(output: &mut Bytes, word: u64, size: usize, little_endian: bool) {
+fn push_word(output: &mut Bytes, word: u64, size: usize, little_endian: bool) -> ByteResult<()> {
     let mut position = 0;
     while position < size {
         let byte_index = if little_endian { position } else { size.wrapping_sub(1).wrapping_sub(position) };
-        output.push((word.rotate_right(byte_index.wrapping_mul(8) as u32) & 0xFF) as u8);
+        output.push((word.rotate_right(byte_index.wrapping_mul(8) as u32) & 0xFF) as u8)?;
         position = position.wrapping_add(1);
     }
+    Ok(())
 }
 
 // Appends the BER-compressed form of a nonnegative Integer.
-fn push_ber(output: &mut Bytes, value: Value) {
+fn push_ber(output: &mut Bytes, value: Value) -> ByteResult<()> {
     let start = output.len();
     let single;
     let words: &[u32] = if let Some(number) = value.as_fixnum() {
@@ -525,7 +536,7 @@ fn push_ber(output: &mut Bytes, value: Value) {
             offset = offset.wrapping_add(1);
         }
         bit = bit.wrapping_add(7);
-        output.push(if first { group } else { group | 0x80 });
+        output.push(if first { group } else { group | 0x80 })?;
         first = false;
         // Stop once no set bits remain above the groups written so far.
         let mut remaining = false;
@@ -543,23 +554,25 @@ fn push_ber(output: &mut Bytes, value: Value) {
         }
     }
     output.reverse_from(start);
+    Ok(())
 }
 
-fn push_utf8(output: &mut Bytes, codepoint: u32) {
+fn push_utf8(output: &mut Bytes, codepoint: u32) -> ByteResult<()> {
     if codepoint < 0x80 {
-        output.push(codepoint as u8);
+        output.push(codepoint as u8)?;
     } else if codepoint < 0x800 {
-        output.extend(&[0xC0 | (codepoint >> 6 & 0x1F) as u8, 0x80 | (codepoint & 0x3F) as u8]);
+        output.extend(&[0xC0 | (codepoint >> 6 & 0x1F) as u8, 0x80 | (codepoint & 0x3F) as u8])?;
     } else if codepoint < 0x10000 {
-        output.extend(&[0xE0 | (codepoint >> 12 & 0x0F) as u8, 0x80 | (codepoint >> 6 & 0x3F) as u8, 0x80 | (codepoint & 0x3F) as u8]);
+        output.extend(&[0xE0 | (codepoint >> 12 & 0x0F) as u8, 0x80 | (codepoint >> 6 & 0x3F) as u8, 0x80 | (codepoint & 0x3F) as u8])?;
     } else {
         output.extend(&[
             0xF0 | (codepoint >> 18 & 0x07) as u8,
             0x80 | (codepoint >> 12 & 0x3F) as u8,
             0x80 | (codepoint >> 6 & 0x3F) as u8,
             0x80 | (codepoint & 0x3F) as u8,
-        ]);
+        ])?;
     }
+    Ok(())
 }
 
 struct Packer {
@@ -651,7 +664,7 @@ impl Packer {
             self.error(PackError::ShortPointerBuffer, Value::from_fixnum(length as i64), token.count as i64)?;
         }
         let start = self.output.len();
-        StringPacker { source: &copy, index: 0, output: &mut self.output, start }.pack(token, address);
+        StringPacker { source: &copy, index: 0, output: &mut self.output, start }.pack(token, address)?;
         if directive == b'p' || directive == b'P' {
             if self.associates.is_nil() {
                 self.associates = Gc::<ArrayObject>::create(1)?.1;
@@ -688,7 +701,7 @@ impl Packer {
                 b'U' => {
                     let number = integer.as_fixnum();
                     match number {
-                        Some(number) if (0..=0xFFFF_FFFF).contains(&number) => push_utf8(&mut packer.output, number as u32),
+                        Some(number) if (0..=0xFFFF_FFFF).contains(&number) => push_utf8(&mut packer.output, number as u32)?,
                         _ => {
                             packer.error(PackError::UnicodeRange, integer, 0)?;
                         }
@@ -698,9 +711,9 @@ impl Packer {
                     if is_negative(integer) {
                         packer.error(PackError::NegativeCompression, integer, 0)?;
                     }
-                    push_ber(&mut packer.output, integer);
+                    push_ber(&mut packer.output, integer)?;
                 }
-                _ => push_word(&mut packer.output, low_bits(integer), size, little),
+                _ => push_word(&mut packer.output, low_bits(integer), size, little)?,
             }
             Ok(())
         })?;
@@ -731,7 +744,7 @@ impl Packer {
                 0.0
             };
             let word = if size == 4 { (number as f32).to_bits() as u64 } else { number.to_bits() };
-            push_word(&mut packer.output, word, size, little);
+            push_word(&mut packer.output, word, size, little)?;
             Ok(())
         })
     }
@@ -751,7 +764,7 @@ impl Packer {
                 if !token.star {
                     let mut remaining = count;
                     while remaining > 0 {
-                        self.output.push(0);
+                        self.output.push(0)?;
                         remaining = remaining.wrapping_sub(1);
                     }
                 }
@@ -768,7 +781,7 @@ impl Packer {
             }
             b'@' => {
                 while self.output.len() < count {
-                    self.output.push(0);
+                    self.output.push(0)?;
                 }
                 self.output.truncate(count);
                 Ok(())
@@ -786,16 +799,13 @@ fn array_pack(env: crate::env::EnvRef, source: Value, directives: Value, result:
         let (existing, existing_length) = (&existing_copy[..], existing_copy.len());
         let mut offset = 0;
         while offset < existing_length {
-            packer.output.push(existing[offset]);
+            packer.output.push(existing[offset])?;
             offset = offset.wrapping_add(1);
         }
         let span_copy = crate::string_object::string_to_vec(directives.to_bits() as *mut c_void);
         let mut parser = Directives::new(&span_copy);
         while let Some(token) = parser.next_token() {
             packer.pack_token(directives, &token)?;
-        }
-        if packer.output.failed {
-            return pack_argument_error(env, b"failed to allocate memory");
         }
         crate::string_object::set_slice(buffer, &packer.output)?;
         match packer.encoding {

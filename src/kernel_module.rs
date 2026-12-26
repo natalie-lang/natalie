@@ -1258,11 +1258,11 @@ pub(crate) fn hex_text(number: u64) -> RubyResult<Value> {
         }
     }
     let mut text = crate::byte_buffer::Bytes::new();
-    text.push(b'0');
-    text.push(b'x');
+    text.push(b'0')?;
+    text.push(b'x')?;
     while count > 0 {
         count = count.wrapping_sub(1);
-        text.push(digits.get(count).copied().unwrap_or(b'0'));
+        text.push(digits.get(count).copied().unwrap_or(b'0'))?;
     }
     crate::string_object::string_from_slice(&text[..], crate::encoding::nat_rust_ascii_encoding())
 }

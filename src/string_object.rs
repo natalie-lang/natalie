@@ -5531,22 +5531,20 @@ pub(crate) fn string_to_vec(string: *mut c_void) -> Vec<u8> {
 /// Copies a String for a C API that expects a NUL terminator.
 pub(crate) fn string_to_c_bytes(env: crate::env::EnvRef, string: Value, null_error: &[u8]) -> RubyResult<crate::byte_buffer::Bytes> {
     let mut copy = crate::byte_buffer::Bytes::new();
-    let embedded_null = string_object(string.to_bits() as *mut c_void).is_some_and(|string| {
-        string.read_buffer(|bytes| {
+    let embedded_null = match string_object(string.to_bits() as *mut c_void) {
+        Some(string) => string.read_buffer(|bytes| -> crate::byte_buffer::ByteResult<bool> {
             if bytes.contains(&0) {
-                return true;
+                return Ok(true);
             }
-            copy.extend(bytes);
-            false
-        })
-    });
+            copy.extend(bytes)?;
+            Ok(false)
+        })?,
+        None => false,
+    };
     if embedded_null {
         return crate::array_packer::argument_error_bytes(env, null_error);
     }
-    copy.push(0);
-    if copy.failed {
-        return crate::errors::raise_no_memory();
-    }
+    copy.push(0)?;
     Ok(copy)
 }
 

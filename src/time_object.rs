@@ -4,7 +4,7 @@ use crate::array_object::ArrayObject;
 use crate::object::Gc;
 use crate::{
     array_packer::pack_argument_error,
-    byte_buffer::Bytes,
+    byte_buffer::{ByteResult, Bytes},
     kernel_module::kernel_integer,
     responds_to,
     rust_method::{rust_method, Keywords, MethodArgs},
@@ -144,10 +144,10 @@ fn normalize_timezone(env: crate::env::EnvRef, mut value: Value, conversion: Zon
             Some(Err(())) => offset_range_error(env),
             None => {
                 let mut message = Bytes::new();
-                message.extend(b"\"+HH:MM\", \"-HH:MM\", \"UTC\" or \"A\"..\"I\",\"K\"..\"Z\" expected for utc_offset: ");
+                message.extend(b"\"+HH:MM\", \"-HH:MM\", \"UTC\" or \"A\"..\"I\",\"K\"..\"Z\" expected for utc_offset: ")?;
                 let mut index = 0;
                 while index < length {
-                    message.push(byte_at(bytes, length, index));
+                    message.push(byte_at(bytes, length, index))?;
                     index = index.wrapping_add(1);
                 }
                 crate::array_packer::argument_error_bytes(env, &message)
@@ -879,14 +879,14 @@ fn iso_week_year(time: &Tm) -> i64 {
     }
 }
 
-fn push_padded_year(output: &mut Bytes, year: i64, width: usize) {
+fn push_padded_year(output: &mut Bytes, year: i64, width: usize) -> ByteResult<()> {
     if year < 0 {
-        output.push(b'-');
+        output.push(b'-')?;
     }
     let start = output.len();
     let mut remaining = year.unsigned_abs();
     loop {
-        output.push(b'0'.wrapping_add((remaining % 10) as u8));
+        output.push(b'0'.wrapping_add((remaining % 10) as u8))?;
         remaining /= 10;
         if remaining == 0 {
             break;
@@ -894,10 +894,11 @@ fn push_padded_year(output: &mut Bytes, year: i64, width: usize) {
     }
     let mut digits = output.len().wrapping_sub(start);
     while digits < width {
-        output.push(b'0');
+        output.push(b'0')?;
         digits = digits.wrapping_add(1);
     }
     output.reverse_from(start);
+    Ok(())
 }
 
 // Normalize directives whose libc behavior differs from Ruby's.
@@ -917,24 +918,24 @@ fn format_time(
         if byte == b'%' && next < length {
             let directive = byte_at(format, length, next);
             if let Some(zone) = zone.filter(|_| directive == b'Z') {
-                normalized.extend(zone);
+                normalized.extend(zone)?;
                 index = index.wrapping_add(2);
                 continue;
             }
             if let Some(seconds) = seconds.filter(|_| directive == b's') {
-                normalized.extend(seconds);
+                normalized.extend(seconds)?;
                 index = index.wrapping_add(2);
                 continue;
             }
             if directive == b'G' || directive == b'g' {
                 let year = iso_week_year(time);
                 if directive == b'G' {
-                    push_padded_year(&mut normalized, year, 4);
+                    push_padded_year(&mut normalized, year, 4)?;
                 } else {
                     let year_in_century = (year.unsigned_abs() % 100) as i64;
                     let year_in_century =
                         if year < 0 && year_in_century != 0 { 100i64.wrapping_sub(year_in_century) } else { year_in_century };
-                    push_padded_year(&mut normalized, year_in_century, 2);
+                    push_padded_year(&mut normalized, year_in_century, 2)?;
                 }
                 index = index.wrapping_add(2);
                 continue;
@@ -942,38 +943,32 @@ fn format_time(
             if directive == b'z' {
                 // Darwin's strftime uses the process timezone for %z.
                 let offset = time.gmtoff as i64;
-                normalized.push(if offset < 0 { b'-' } else { b'+' });
+                normalized.push(if offset < 0 { b'-' } else { b'+' })?;
                 let magnitude = offset.unsigned_abs();
                 let hours = magnitude / 3600;
                 let minutes = magnitude / 60 % 60;
-                normalized.push(b'0'.wrapping_add((hours / 10 % 10) as u8));
-                normalized.push(b'0'.wrapping_add((hours % 10) as u8));
-                normalized.push(b'0'.wrapping_add((minutes / 10 % 10) as u8));
-                normalized.push(b'0'.wrapping_add((minutes % 10) as u8));
+                normalized.push(b'0'.wrapping_add((hours / 10 % 10) as u8))?;
+                normalized.push(b'0'.wrapping_add((hours % 10) as u8))?;
+                normalized.push(b'0'.wrapping_add((minutes / 10 % 10) as u8))?;
+                normalized.push(b'0'.wrapping_add((minutes % 10) as u8))?;
                 index = index.wrapping_add(2);
                 continue;
             }
-            normalized.push(byte);
+            normalized.push(byte)?;
             index = next;
         }
-        normalized.push(byte_at(format, length, index));
+        normalized.push(byte_at(format, length, index))?;
         index = index.wrapping_add(1);
     }
     let format_length = normalized.len();
-    normalized.push(0);
-    if normalized.failed {
-        return crate::errors::raise_no_memory();
-    }
+    normalized.push(0)?;
     let mut size: usize = 128;
     loop {
         let mut output = Bytes::new();
         let mut filled: usize = 0;
         while filled < size {
-            output.push(0);
+            output.push(0)?;
             filled = filled.wrapping_add(1);
-        }
-        if output.failed {
-            return crate::errors::raise_no_memory();
         }
         let written = unsafe { strftime(output.as_mut_ptr().cast(), output.len(), normalized.as_ptr().cast(), time) };
         if written > 0 || format_length == 0 || size > 65536 {
