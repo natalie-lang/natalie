@@ -37,17 +37,15 @@ pub(super) const NO_ERROR: u8 = 0;
 pub(super) const DECODE_ERROR: u8 = 1;
 const ENCODE_ERROR: u8 = 2;
 
-pub(super) struct ConvertRequest {
+pub(super) struct ConvertRequest<'a> {
     pub(super) source: usize,
     pub(super) destination: usize,
     pub(super) flags: i32,
     pub(super) convert_flags: i32,
-    pub(super) input: *const u8,
-    pub(super) input_length: usize,
-    pub(super) output: *mut Bytes,
+    pub(super) input: &'a [u8],
+    pub(super) output: &'a mut Bytes,
     pub(super) max_output: isize,
-    pub(super) replacement: *const u8,
-    pub(super) replacement_length: usize,
+    pub(super) replacement: &'a [u8],
 }
 
 pub(super) struct ConvertState {
@@ -62,23 +60,16 @@ pub(super) struct ConvertState {
     pub(super) marker: i64,
 }
 
-pub(super) fn append(output: *mut Bytes, bytes: *const u8, length: usize) -> ByteResult<()> {
-    let output = unsafe { &mut *output };
-    let mut index: usize = 0;
-    while index < length {
-        output.push(unsafe { bytes.wrapping_add(index).read() })?;
-        index = index.wrapping_add(1);
+// These writes are typically one to four bytes.
+fn append_character(output: &mut Bytes, bytes: &[u8]) -> ByteResult<()> {
+    for &byte in bytes {
+        output.push(byte)?;
     }
     Ok(())
 }
 
-fn append_text(output: *mut Bytes, text: &[u8]) -> ByteResult<()> {
-    append(output, text.as_ptr(), text.len())?;
-    Ok(())
-}
-
 // Writes `&#xHEX;` with uppercase digits.
-fn append_numeric_entity(output: *mut Bytes, codepoint: i64) -> ByteResult<()> {
+fn append_numeric_entity(output: &mut Bytes, codepoint: i64) -> ByteResult<()> {
     let mut buffer = [0u8; 16];
     let mut digits = [0u8; 8];
     let mut count: usize = 0;
@@ -109,7 +100,7 @@ fn append_numeric_entity(output: *mut Bytes, codepoint: i64) -> ByteResult<()> {
         push(digits.get(count).copied().unwrap_or(b'0'));
     }
     push(b';');
-    append(output, buffer.as_ptr(), length)?;
+    output.extend(&buffer[..length])?;
     Ok(())
 }
 
@@ -117,14 +108,9 @@ fn is_marker(value: i64) -> bool {
     value == super::single_byte::UNMAPPED || value == super::single_byte::EBCDIC
 }
 
-/// # Safety
-///
-/// The request describes readable input and replacement bytes and a live
-/// output buffer. `position` and `state` are writable.
-unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ByteResult<ConvertResult> {
-    let ConvertRequest { source, destination, flags, convert_flags, input, input_length, output, .. } = *request;
-    let input = unsafe { super::raw_slice(input, input_length) };
-    let replace = || append(output, request.replacement, request.replacement_length);
+pub(super) fn transcode(request: ConvertRequest<'_>, position: &mut usize, state: &mut ConvertState) -> ByteResult<ConvertResult> {
+    let ConvertRequest { source, destination, flags, convert_flags, input, output, replacement, max_output } = request;
+    let input_length = input.len();
     let record = |state: &mut ConvertState, phase: u8, start: usize, length: usize| {
         state.error_phase = phase;
         state.error_start = start;
@@ -145,13 +131,13 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
                     return Ok(ConvertResult::SourceBufferEmpty);
                 }
                 if flags & INVALID_REPLACE != 0 {
-                    replace()?;
+                    append_character(output, replacement)?;
                     continue;
                 }
                 return Ok(ConvertResult::IncompleteInput);
             }
             if flags & INVALID_REPLACE != 0 {
-                replace()?;
+                append_character(output, replacement)?;
                 continue;
             }
             // A lead byte that expected more bytes stopped at a byte that
@@ -172,7 +158,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
         }
         if unicode < 0 {
             if flags & UNDEF_REPLACE != 0 {
-                replace()?;
+                append_character(output, replacement)?;
                 continue;
             }
             record(state, DECODE_ERROR, start, decoded.length);
@@ -185,7 +171,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
                 let carriage_return = super::from_unicode(destination, '\r' as i64);
                 let mut bytes = [0u8; 4];
                 let size = super::encode(destination, carriage_return, &mut bytes);
-                append(output, bytes.as_ptr(), size)?;
+                append_character(output, &bytes[..size])?;
             } else if flags & CR_NEWLINE != 0 {
                 unicode = '\r' as i64;
             }
@@ -213,7 +199,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
                 _ => None,
             };
             if let Some(entity) = entity {
-                append_text(output, entity)?;
+                output.extend(entity)?;
                 continue;
             }
         }
@@ -225,7 +211,7 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
         }
         if target < 0 {
             if flags & UNDEF_REPLACE != 0 {
-                replace()?;
+                append_character(output, replacement)?;
                 continue;
             }
             if flags & (XML_TEXT | XML_ATTR_CONTENT) != 0 {
@@ -243,37 +229,19 @@ unsafe fn convert(request: &ConvertRequest, position: &mut usize, state: &mut Co
             state.marker = 0;
             return Ok(ConvertResult::Unimplemented);
         }
-        let produced = unsafe { (*output).len() }.wrapping_add(size);
-        if request.max_output >= 0 && produced as isize > request.max_output {
+        let produced = output.len().wrapping_add(size);
+        if max_output >= 0 && produced as isize > max_output {
             state.pending = bytes;
             state.pending_length = size;
             return Ok(ConvertResult::DestinationBufferFull);
         }
-        append(output, bytes.as_ptr(), size)?;
+        append_character(output, &bytes[..size])?;
         if convert_flags & AFTER_OUTPUT != 0 {
             return Ok(ConvertResult::AfterOutput);
         }
     }
 
     Ok(if convert_flags & PARTIAL_INPUT != 0 { ConvertResult::SourceBufferEmpty } else { ConvertResult::Finished })
-}
-
-/// # Safety
-///
-/// See `convert`.
-pub(super) unsafe fn transcode(request: &ConvertRequest, position: &mut usize, state: &mut ConvertState) -> ByteResult<ConvertResult> {
-    *state = ConvertState {
-        error_phase: NO_ERROR,
-        error_start: 0,
-        error_length: 0,
-        error_codepoint: -1,
-        readagain_start: 0,
-        readagain_length: 0,
-        pending: [0; 4],
-        pending_length: 0,
-        marker: 0,
-    };
-    unsafe { convert(request, position, state) }
 }
 
 pub(super) enum DirectOutcome {
@@ -286,19 +254,14 @@ pub(super) enum DirectOutcome {
 /// Convert every character without decorators or replacement, as used for
 /// replacement and inserted strings. On `Unimplemented`, `marker` holds the
 /// encoding's marker.
-///
-/// # Safety
-///
-/// The input holds `length` readable bytes.
-pub(super) unsafe fn transcode_directly(
+pub(super) fn transcode_directly(
     source: usize,
     destination: usize,
-    input: *const u8,
-    length: usize,
-    output: *mut Bytes,
+    input: &[u8],
+    output: &mut Bytes,
     marker: &mut i64,
 ) -> ByteResult<DirectOutcome> {
-    let input = unsafe { super::raw_slice(input, length) };
+    let length = input.len();
     let mut position = 0;
     while position < length {
         let decoded = super::next_codepoint(source, input, length, &mut position);
@@ -323,7 +286,7 @@ pub(super) unsafe fn transcode_directly(
             *marker = 0;
             return Ok(DirectOutcome::Unimplemented);
         }
-        append(output, bytes.as_ptr(), size)?;
+        append_character(output, &bytes[..size])?;
     }
     Ok(DirectOutcome::Converted)
 }

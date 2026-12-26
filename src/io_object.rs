@@ -61,7 +61,6 @@ extern "C" {
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
     #[cfg(not(target_os = "macos"))]
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
-    fn read(fd: c_int, buffer: *mut c_void, count: usize) -> isize;
     fn select(count: c_int, read: *mut FdSet, write: *mut FdSet, error: *mut FdSet, timeout: *mut Timeout) -> c_int;
     fn open(path: *const c_char, flags: c_int, ...) -> c_int;
     fn nat_pclose2(file: *mut c_void, pid: c_int) -> c_int;
@@ -238,21 +237,21 @@ fn read_once(
 ) -> RubyResult<Result<usize, c_int>> {
     let start = output.len();
     output.extend_zeroed(count)?;
-    let target = output.as_mut_ptr().wrapping_add(start);
+    let target = &mut output[start..];
     let result = if nonblock {
         let state = state_of(receiver);
         let flags = crate::sys::fcntl(state.fileno, F_GETFL, 0);
         if flags >= 0 && flags & O_NONBLOCK == 0 {
             crate::sys::fcntl(state.fileno, F_SETFL, flags | O_NONBLOCK);
         }
-        let result = unsafe { read(state.fileno, target.cast(), count) };
+        let result = crate::sys::read_bytes(state.fileno, target);
         if result < 0 {
             Err(errno())
         } else {
             Ok(result as usize)
         }
     } else {
-        blocking_read(env, receiver, target, count)?
+        blocking_read(env, receiver, target)?
     };
     match result {
         Ok(length) => {
@@ -1943,7 +1942,7 @@ impl Drop for RestoreFlags {
 // nonblocking and the thread waits in select_read, where thread interrupts
 // still arrive. A plain select-then-read would hang on a listening socket
 // that never becomes readable, hiding the ENOTCONN read reports at once.
-fn blocking_read(env: crate::env::EnvRef, receiver: Value, buffer: *mut u8, count: usize) -> RubyResult<Result<usize, c_int>> {
+fn blocking_read(env: crate::env::EnvRef, receiver: Value, buffer: &mut [u8]) -> RubyResult<Result<usize, c_int>> {
     let _sleeping = Sleeping::start();
     let fd = state_of(receiver).fileno;
     let flags = crate::sys::fcntl(fd, F_GETFL, 0);
@@ -1954,7 +1953,7 @@ fn blocking_read(env: crate::env::EnvRef, receiver: Value, buffer: *mut u8, coun
         None
     };
     loop {
-        let result = unsafe { read(fd, buffer.cast(), count) };
+        let result = crate::sys::read_bytes(fd, buffer);
         if result >= 0 {
             return Ok(Ok(result as usize));
         }

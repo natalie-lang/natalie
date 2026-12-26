@@ -30,7 +30,7 @@ enum FloatFormat {
 
 struct FloatText {
     // A binary64 value has at most 17 significant decimal digits. Leave room
-    // for a sign, decimal point, exponent or leading zeroes, and a terminal NUL.
+    // for a sign, decimal point, exponent, or leading zeroes.
     bytes: [u8; 32],
     len: usize,
 }
@@ -131,7 +131,6 @@ fn finite_float_text(value: f64, format: FloatFormat) -> FloatText {
         }
     }
 
-    text.push(0);
     text
 }
 
@@ -151,12 +150,12 @@ fn special_float_text(value: f64, format: FloatFormat) -> Option<&'static CStr> 
 fn format_float(value: f64, format: FloatFormat) -> RubyResult<Value> {
     let finite;
     let bytes = if let Some(text) = special_float_text(value, format) {
-        text.as_ptr()
+        text.to_bytes()
     } else {
         finite = finite_float_text(value, format);
-        finite.bytes.as_ptr().cast()
+        &finite.bytes[..finite.len]
     };
-    crate::string_from_cstr(unsafe { CStr::from_ptr(bytes.cast()) }, true)
+    crate::string_object::string_from_slice(bytes, crate::encoding::nat_rust_ascii_encoding())
 }
 
 #[derive(Clone, Copy)]

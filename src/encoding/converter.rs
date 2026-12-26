@@ -2,9 +2,8 @@
 // transcode.rs.
 
 use super::transcode::{
-    append, transcode, transcode_directly, ConvertRequest, ConvertResult, ConvertState, DirectOutcome, AFTER_OUTPUT, CRLF_NEWLINE,
-    CR_NEWLINE, DECODE_ERROR, INVALID_REPLACE, LF_NEWLINE, NO_ERROR, PARTIAL_INPUT, UNDEF_REPLACE, UNIVERSAL_NEWLINE, XML_ATTR_CONTENT,
-    XML_TEXT,
+    transcode, transcode_directly, ConvertRequest, ConvertResult, ConvertState, DirectOutcome, AFTER_OUTPUT, CRLF_NEWLINE, CR_NEWLINE,
+    DECODE_ERROR, INVALID_REPLACE, LF_NEWLINE, NO_ERROR, PARTIAL_INPUT, UNDEF_REPLACE, UNIVERSAL_NEWLINE, XML_ATTR_CONTENT, XML_TEXT,
 };
 use crate::object::Gc;
 use crate::{
@@ -96,15 +95,9 @@ fn output_encoding(destination: usize) -> usize {
     }
 }
 
-fn copy_bytes(output: &mut Bytes, bytes: *const u8, length: usize) -> ByteResult<()> {
-    append(output, bytes, length)?;
-    Ok(())
-}
-
 fn read_string(string: *mut c_void, output: &mut Bytes) -> ByteResult<()> {
     if !string.is_null() {
-        let span_copy = crate::string_object::string_to_vec(string);
-        copy_bytes(output, span_copy.as_ptr(), span_copy.len())?;
+        crate::string_object::with_string_bytes(string, |bytes| output.extend(bytes))?;
     }
     Ok(())
 }
@@ -269,7 +262,7 @@ fn transcode_string(env: crate::env::EnvRef, converter: Value, string: *mut c_vo
     }
     let mut output = Bytes::new();
     let mut marker = 0;
-    match unsafe { transcode_directly(source, destination, input.as_ptr(), input.len(), &mut output, &mut marker) }? {
+    match transcode_directly(source, destination, &input, &mut output, &mut marker)? {
         DirectOutcome::Converted => Ok(Ok(output)),
         DirectOutcome::Unimplemented => unimplemented(env, marker),
         outcome => Ok(Err(outcome)),
@@ -327,12 +320,10 @@ fn convert(
         destination: output_encoding(number_of(state.destination)),
         flags: state.flags,
         convert_flags,
-        input: input.as_ptr(),
-        input_length: input.len(),
+        input,
         output,
         max_output,
-        replacement: replacement.as_ptr(),
-        replacement_length: replacement.len(),
+        replacement: &replacement,
     };
     let mut outcome = ConvertState {
         error_phase: NO_ERROR,
@@ -345,7 +336,7 @@ fn convert(
         pending_length: 0,
         marker: 0,
     };
-    let result = unsafe { transcode(&request, position, &mut outcome) }?;
+    let result = transcode(request, position, &mut outcome)?;
     if result == ConvertResult::Unimplemented {
         return unimplemented(env, outcome.marker);
     }
@@ -387,7 +378,7 @@ fn convert(
     if outcome.pending_length > 0 {
         let mut buffer = Bytes::new();
         read_string(converter_state(converter).output_buffer, &mut buffer)?;
-        copy_bytes(&mut buffer, outcome.pending.as_ptr(), outcome.pending_length.min(4))?;
+        buffer.extend(&outcome.pending[..outcome.pending_length.min(4)])?;
         let value = store(&buffer)?;
         update_converter(converter, |s| s.output_buffer = value);
     }
@@ -654,7 +645,7 @@ fn converter_primitive_convert(
     let mut content = Bytes::new();
     read_string(pointer(destination), &mut content)?;
     let limit = if max_output >= 0 && output.len() > max_output as usize { max_output as usize } else { output.len() };
-    copy_bytes(&mut content, output.as_ptr(), limit)?;
+    content.extend(&output[..limit])?;
     if limit < output.len() {
         let value = store(output.get(limit..).unwrap_or(&[]))?;
         update_converter(receiver, |s| s.output_buffer = value);
@@ -767,7 +758,7 @@ fn insert_output(env: crate::env::EnvRef, converter: Value, string: Value) -> Ru
     };
     let mut buffer = Bytes::new();
     read_string(converter_state(converter).output_buffer, &mut buffer)?;
-    copy_bytes(&mut buffer, bytes.as_ptr(), bytes.len())?;
+    buffer.extend(&bytes)?;
     let value = store(&buffer)?;
     update_converter(converter, |s| s.output_buffer = value);
     Ok(Ok(()))

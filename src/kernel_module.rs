@@ -1036,19 +1036,15 @@ fn kernel_sleep(env: crate::env::EnvRef, length: Option<Value>) -> RubyResult<Va
 
 // Kernel#__dir__: the directory of the calling file, or "." under -e.
 fn kernel_dir(env: crate::env::EnvRef) -> RubyResult<Value> {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
     let (file, _) = crate::env::env_file_line(env);
     if file.is_null() {
         return crate::integer_methods::integer_error(env, c"RuntimeError", c"could not get current directory");
     }
-    let length = unsafe { strlen(file) };
-    let bytes = file.cast::<u8>();
-    if length == 2 && unsafe { bytes.read() == b'-' && bytes.wrapping_add(1).read() == b'e' } {
+    let file = unsafe { core::ffi::CStr::from_ptr(file) };
+    if file == c"-e" {
         return crate::format_start(c".");
     }
-    let relative = unsafe { crate::string_object::string_from_bytes(bytes, length, crate::string_object::utf8_encoding()) }?;
+    let relative = crate::ext::string_from_c_str(file)?;
     let absolute = crate::file_object::nat_rust_file_expand_path_operation(env, relative, Value::NIL)?;
     let slash = send_with_arguments(env, absolute, c"rindex", &[crate::format_start(c"/")?])?;
     match slash.as_fixnum() {

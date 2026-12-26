@@ -1,13 +1,8 @@
 use super::*;
 
 crate::rust_method::rust_method!(nat_rust_binding_source_location, |_, binding, _, _, _| {
-    extern "C" {
-        fn strlen(text: *const core::ffi::c_char) -> usize;
-    }
     let (file, line) = env_location(binding_frame(binding));
-    let length = if file.is_null() { 0 } else { unsafe { strlen(file) } };
-    let bytes = if file.is_null() { b"".as_ptr() } else { file.cast::<u8>() };
-    let path = unsafe { crate::string_object::string_from_bytes(bytes, length, crate::encoding::nat_rust_undump_utf8_encoding()) }?;
+    let path = unsafe { crate::ext::string_from_c_ptr(file) }?;
     let (handle, result) = Gc::<ArrayObject>::create(2)?;
     let _lock = crate::gc::GcLock::new();
     handle.push(path);
@@ -87,8 +82,12 @@ pub(crate) unsafe fn trace_binding_payload(object: *const c_void, visitor: *mut 
 /// Names are emitted as a permanent string in the compiled unit, in slot order.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_local_names(env: EnvRef, names: *const u8, len: usize) {
+    set_local_names(env, unsafe { crate::encoding::raw_slice(names, len) });
+}
+
+fn set_local_names(env: EnvRef, names: &'static [u8]) {
     if let Some(vars) = locals(env) {
-        unsafe { (*vars.as_ptr()).names = core::slice::from_raw_parts(names, len) };
+        unsafe { (*vars.as_ptr()).names = names };
     }
 }
 
@@ -238,8 +237,8 @@ crate::rust_method::rust_method!(nat_rust_binding_set, |env, binding, args, _, _
         }
         let scope = extend_scope(frame);
         set_env_variable(scope, 0, value);
+        set_local_names(scope, name.name());
         unsafe {
-            nat_llvm_local_names(scope, name.name().as_ptr(), name.name().len());
             (*binding_object(binding)).frame = scope;
         }
     }
@@ -254,7 +253,7 @@ pub(crate) fn literal_eval_frame(binding: Value, locals: &'static [u8]) -> (EnvR
         if local_slot(parent, name).is_none() {
             let scope = extend_scope(parent);
             set_env_variable(scope, 0, Value::NIL);
-            unsafe { nat_llvm_local_names(scope, name.as_ptr(), name.len()) };
+            set_local_names(scope, name);
             parent = scope;
         }
     }

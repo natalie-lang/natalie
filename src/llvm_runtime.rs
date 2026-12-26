@@ -722,7 +722,7 @@ unsafe extern "C" fn nat_llvm_method_defined_checked(
 ) -> Status {
     checked(payload, || {
         let name = unsafe { intern_c_name(name) }?;
-        let hook = unsafe { intern_c_name(c"respond_to?".as_ptr()) }?;
+        let hook = crate::value::intern_method_name(c"respond_to?")?;
         if crate::value::nat_rust_value_respond_to(env, receiver, name, hook, include_all != 0)?.is_truthy() {
             Ok(Value::NIL)
         } else {
@@ -781,15 +781,12 @@ unsafe extern "C" fn nat_llvm_integer(digits: *const c_char) -> u64 {
 /// `env` is the main frame and `path` NUL-terminated.
 #[no_mangle]
 unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_char) {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     let outcome = (|| {
-        let name = unsafe { intern_c_name(c"$0".as_ptr()) }?;
-        let value = unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
+        let name = crate::value::intern_method_name(c"$0")?;
+        let value = unsafe { crate::ext::string_from_c_ptr(path) }?;
         let global = crate::global_env::global_env();
         let binding = crate::env::new_binding(env, Value::from_bits(global.main_obj() as u64))?;
-        let constant = unsafe { intern_c_name(c"TOPLEVEL_BINDING".as_ptr()) }?;
+        let constant = crate::value::intern_method_name(c"TOPLEVEL_BINDING")?;
         let object = Value::from_bits(global.class(crate::object::BuiltinClass::Object) as u64);
         let _lock = crate::gc::GcLock::new();
         crate::constant::nat_rust_assign_constant_locked(None, object, constant.to_bits() as *mut c_void, binding)?;
@@ -812,15 +809,11 @@ unsafe extern "C" fn nat_llvm_warn_checked(
     verbose: core::ffi::c_int,
     payload: &mut u64,
 ) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     checked(payload, || {
         if verbose != 0 && !crate::global_env::global_env().verbose() {
             return Ok(Value::NIL);
         }
-        let text =
-            unsafe { crate::string_object::string_from_bytes(message.cast(), strlen(message), crate::string_object::utf8_encoding()) }?;
+        let text = unsafe { crate::ext::string_from_c_ptr(message) }?;
         crate::send_with_arguments(env, receiver, c"warn", &[text])
     })
 }
@@ -1179,9 +1172,6 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
     kind: *const c_char,
     payload: &mut u64,
 ) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     let mut defined = false;
     let status = checked_status(|| nat_rust_probe_defined(env, receiver, args, block, probe, frame, payload, &mut defined));
     if !matches!(status, Status::Ok) {
@@ -1191,8 +1181,7 @@ unsafe extern "C" fn nat_llvm_is_defined_checked(
         if !defined {
             return Ok(Value::NIL);
         }
-        let description =
-            unsafe { crate::string_object::string_from_bytes(kind.cast(), strlen(kind), crate::string_object::utf8_encoding()) }?;
+        let description = unsafe { crate::ext::string_from_c_ptr(kind) }?;
         crate::object::nat_rust_freeze_value(description);
         Ok(description)
     })
@@ -2048,9 +2037,6 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
     function: LlvmCheckedFn,
     payload: &mut u64,
 ) -> Status {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-    }
     checked_status(|| {
         let prepared = (|| {
             let global = crate::global_env::global_env();
@@ -2066,8 +2052,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
                 );
             };
             let name = unsafe { intern_c_name(name) }?;
-            let path =
-                unsafe { crate::string_object::string_from_bytes(path.cast(), strlen(path), crate::string_object::utf8_encoding()) }?;
+            let path = unsafe { crate::ext::string_from_c_ptr(path) }?;
             Ok((owner, name, path))
         })();
         let (owner, name, path) = match prepared {
@@ -2555,27 +2540,4 @@ unsafe extern "C" fn nat_llvm_repl_eval(env: crate::env::EnvRef, result: &mut Va
     let mut payload = 0;
     let status = unsafe { entry(env, main, &mut payload) };
     finish_program(env, status, payload, result, false)
-}
-
-/// Checks a built-in Ruby file's initializer at startup. A failure means
-/// the runtime is broken, so it is reported and the process aborts.
-///
-/// # Safety
-///
-/// `name` is NUL-terminated and `payload` is the initializer's outcome.
-pub(crate) unsafe fn nat_rust_init_builtin_file(name: *const c_char, status: Status, payload: u64) {
-    extern "C" {
-        fn strlen(text: *const c_char) -> usize;
-        fn write(fd: core::ffi::c_int, buffer: *const c_void, count: usize) -> isize;
-    }
-    if matches!(status, Status::Ok) {
-        return;
-    }
-    unsafe {
-        crate::errors::write_stderr(b"[FATAL] the built-in file ");
-        write(2, name.cast(), strlen(name));
-        crate::errors::write_stderr(b".rb failed to load\n");
-    }
-    let _ = payload;
-    crate::abort()
 }

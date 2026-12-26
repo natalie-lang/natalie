@@ -2877,10 +2877,6 @@ enum StringBuildError {
     EmptyPadding,
 }
 
-extern "C" {
-    fn memmove(destination: *mut c_void, source: *const c_void, length: usize) -> *mut c_void;
-}
-
 const MAX_STRING_BYTES: usize = (isize::MAX as usize) - 1; // Includes room for the terminator.
 
 fn string_build_error<T>(env: crate::env::EnvRef, error: StringBuildError) -> RubyResult<T> {
@@ -3462,11 +3458,8 @@ fn convert_string_case(env: crate::env::EnvRef, string: *mut c_void, operation: 
     while position < length {
         let start = position;
         let operation = if start != 0 && matches!(operation, StringCase::Title) { StringCase::Lower } else { operation };
-        let mapped_len =
-            unsafe { nat_rust_map_string_case_character(env, string, &mut position, operation, flags, mapped.as_mut_ptr(), mapped.len()) }?
-                as usize;
-        if mapped_len == position.wrapping_sub(start)
-            && with_string_bytes(string, |bytes| span_of(bytes, start, mapped_len) == &mapped[..mapped_len.min(mapped.len())])
+        let mapped = map_string_case_character(env, string, &mut position, operation, flags, &mut mapped)?;
+        if mapped.len() == position.wrapping_sub(start) && with_string_bytes(string, |bytes| span_of(bytes, start, mapped.len()) == mapped)
         {
             continue;
         }
@@ -3475,8 +3468,8 @@ fn convert_string_case(env: crate::env::EnvRef, string: *mut c_void, operation: 
         }
         let destination = output.to_bits() as *mut c_void;
         append_string_span(env, destination, string, run_start, start.wrapping_sub(run_start))?;
-        joined_string_size(env, crate::string_object::string_length_at(destination), mapped_len)?;
-        append_slice(destination, mapped.get(..mapped_len).unwrap_or(&mapped))?;
+        joined_string_size(env, crate::string_object::string_length_at(destination), mapped.len())?;
+        append_slice(destination, mapped)?;
         run_start = position;
     }
     if output.is_nil() {
@@ -5399,7 +5392,6 @@ crate::rust_method::rust_method!(nat_rust_string_initialize_method, |env, s, arg
 
 extern "C" {
     fn crypt(key: *const core::ffi::c_char, salt: *const core::ffi::c_char) -> *mut core::ffi::c_char;
-    fn strlen(text: *const core::ffi::c_char) -> usize;
 }
 
 fn replace_contents(env: crate::env::EnvRef, string: Value, result: Value) -> RubyResult<Value> {
@@ -5446,7 +5438,7 @@ crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _| {
     if crypted.is_null() {
         return crate::errors::raise_last_errno(env);
     }
-    unsafe { string_from_bytes(crypted.cast(), strlen(crypted), crate::encoding::nat_rust_undump_utf8_encoding()) }
+    unsafe { crate::ext::string_from_c_ptr(crypted) }
 });
 
 crate::rust_call::rust_call!(nat_rust_cgi_to_str, |env, _, args| {
@@ -6548,80 +6540,70 @@ fn string_successor(string: *mut c_void) -> RubyResult<Value> {
 
 /// Case-maps the character at `offset` into `out`, moving past it. Characters
 /// an ASCII-only mapping or an ASCII-only encoding can't change are copied.
-///
-/// # Safety
-///
-/// `env` is live, `string` is a live String, and `out` points to `capacity`
-/// writable bytes.
-unsafe fn nat_rust_map_string_case_character(
+fn map_string_case_character<'a>(
     env: crate::env::EnvRef,
     string: *mut c_void,
     offset: &mut usize,
     operation: StringCase,
     flags: u8,
-    out: *mut u8,
-    capacity: usize,
-) -> RubyResult<u64> {
+    out: &'a mut [u8; 32],
+) -> RubyResult<&'a [u8]> {
     use crate::onigmo::*;
-    let outcome = (|| {
-        let encoding = string_encoding(string);
-        let number = encoding_number(encoding);
-        let start = *offset;
-        let mut size = 0;
-        let mut copy = [0u8; 32];
-        let valid = with_string_bytes(string, |bytes| {
-            let valid = crate::encoding::nat_rust_encoding_next_char(number, bytes, bytes.len(), offset, &mut size);
-            let character = span_of(bytes, start, size);
-            if character.len() == size && size <= copy.len() {
-                copy[..size].copy_from_slice(character);
-            } else {
-                size = 0;
-            }
-            valid
-        });
-        if !valid || size == 0 {
-            return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"input string invalid")]);
+    let encoding = string_encoding(string);
+    let number = encoding_number(encoding);
+    let start = *offset;
+    let mut size = 0;
+    let mut copy = [0u8; 32];
+    let valid = with_string_bytes(string, |bytes| {
+        let valid = crate::encoding::nat_rust_encoding_next_char(number, bytes, bytes.len(), offset, &mut size);
+        let character = span_of(bytes, start, size);
+        if character.len() == size && size <= copy.len() {
+            copy[..size].copy_from_slice(character);
+        } else {
+            size = 0;
         }
-        let character = copy.as_ptr();
-        let onig = onig_encoding(number);
-        let ascii_only = flags & CASE_ASCII != 0 && crate::encoding::nat_rust_encoding_decode(number, &copy[..size], size) >= 128;
-        if ascii_only || (onig == ascii() && (size != 1 || unsafe { character.read() } >= 128)) {
-            if size > capacity {
-                crate::abort();
-            }
-            unsafe { memmove(out.cast(), character.cast(), size) };
-            return Ok(size as u64);
-        }
-        let mut options = 0;
-        if matches!(operation, StringCase::Title) {
-            options |= CASE_TITLECASE;
-        }
-        if !matches!(operation, StringCase::Lower) {
-            options |= CASE_UPCASE;
-        }
-        if matches!(operation, StringCase::Swap | StringCase::Lower) {
-            options |= CASE_DOWNCASE;
-        }
-        if flags & CASE_ASCII != 0 {
-            options |= CASE_ASCII_ONLY;
-        }
-        if flags & CASE_TURKIC != 0 {
-            options |= CASE_FOLD_TURKISH_AZERI;
-        }
-        if flags & CASE_LITHUANIAN != 0 {
-            options |= CASE_FOLD_LITHUANIAN;
-        }
-        if flags & self::CASE_FOLD != 0 {
-            options = (options & !CASE_DOWNCASE) | crate::onigmo::CASE_FOLD;
-        }
-        let mut cursor = character;
-        let written = unsafe { case_map(onig, &mut options, &mut cursor, character.wrapping_add(size), out, out.wrapping_add(capacity)) };
-        if written < 0 {
-            return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"input string invalid")]);
-        }
-        Ok(written as u64)
-    })();
-    outcome
+        valid
+    });
+    if !valid || size == 0 {
+        return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"input string invalid")]);
+    }
+    let character = &copy[..size];
+    let onig = onig_encoding(number);
+    let ascii_only = flags & CASE_ASCII != 0 && crate::encoding::nat_rust_encoding_decode(number, character, size) >= 128;
+    if ascii_only || (onig == ascii() && (size != 1 || copy[0] >= 128)) {
+        out[..size].copy_from_slice(character);
+        return Ok(&out[..size]);
+    }
+    let mut options = 0;
+    if matches!(operation, StringCase::Title) {
+        options |= CASE_TITLECASE;
+    }
+    if !matches!(operation, StringCase::Lower) {
+        options |= CASE_UPCASE;
+    }
+    if matches!(operation, StringCase::Swap | StringCase::Lower) {
+        options |= CASE_DOWNCASE;
+    }
+    if flags & CASE_ASCII != 0 {
+        options |= CASE_ASCII_ONLY;
+    }
+    if flags & CASE_TURKIC != 0 {
+        options |= CASE_FOLD_TURKISH_AZERI;
+    }
+    if flags & CASE_LITHUANIAN != 0 {
+        options |= CASE_FOLD_LITHUANIAN;
+    }
+    if flags & self::CASE_FOLD != 0 {
+        options = (options & !CASE_DOWNCASE) | crate::onigmo::CASE_FOLD;
+    }
+    let input = character.as_ptr_range();
+    let output = out.as_mut_ptr_range();
+    let mut cursor = input.start;
+    let written = unsafe { case_map(onig, &mut options, &mut cursor, input.end, output.start, output.end) };
+    if written < 0 {
+        return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"input string invalid")]);
+    }
+    Ok(&out[..written as usize])
 }
 
 // The data of a String; aborts for anything else.

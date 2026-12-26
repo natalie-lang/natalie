@@ -32,7 +32,6 @@ extern "C" {
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     fn fwrite(data: *const c_void, size: usize, count: usize, file: *mut c_void) -> usize;
     fn fclose(file: *mut c_void) -> c_int;
-    fn write(fd: c_int, buffer: *const c_void, count: usize) -> isize;
 }
 
 const CLOCK_REALTIME: c_int = 0;
@@ -185,7 +184,7 @@ pub(crate) fn nat_rust_profiler_dump() {
         message.extend(b"Profile path: ")?;
         message.extend(&path[..display_length])?;
         message.push(b'\n')?;
-        unsafe { write(1, message.as_ptr().cast(), message.len()) };
+        crate::sys::write_bytes(1, &message);
         Ok(())
     })();
 }
