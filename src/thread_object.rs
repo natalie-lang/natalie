@@ -4,6 +4,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, AtomicU32, AtomicU64,
 
 use alloc::boxed::Box;
 use alloc::collections::VecDeque;
+use alloc::vec::Vec;
 
 #[path = "thread/queue.rs"]
 pub(crate) mod queue;
@@ -289,63 +290,23 @@ rust_method!(nat_rust_thread_keys, |env, thread, _, _, _| {
     send_with_arguments(env, hash, c"keys", &[])
 });
 
-// A growable list of values in malloc'd memory. The native ThreadObject
-// marks the values and frees the buffer.
-#[repr(C)]
-struct ValueList {
-    data: *mut Value,
-    length: usize,
-    capacity: usize,
+// Reserve fallibly so capacity overflow and allocation failure leave the list unchanged.
+fn push_interrupt_value(values: &mut Vec<Value>, value: Value) -> bool {
+    if values.try_reserve(1).is_err() {
+        return false;
+    }
+    values.push(value);
+    true
 }
 
-impl ValueList {
-    fn get(&self, index: usize) -> Option<Value> {
-        if index < self.length {
-            Some(unsafe { self.data.wrapping_add(index).read() })
-        } else {
-            None
-        }
-    }
-
-    fn last(&self) -> Option<Value> {
-        self.get(self.length.wrapping_sub(1))
-    }
-
-    fn push(&mut self, value: Value) -> bool {
-        if self.length == self.capacity {
-            let capacity = if self.capacity == 0 { 4 } else { self.capacity.wrapping_mul(2) };
-            let data = unsafe { realloc(self.data.cast(), capacity.wrapping_mul(8)) }.cast::<Value>();
-            if data.is_null() {
-                return false;
-            }
-            self.data = data;
-            self.capacity = capacity;
-        }
-        unsafe { self.data.wrapping_add(self.length).write(value) };
-        self.length = self.length.wrapping_add(1);
-        true
-    }
-
-    fn remove(&mut self, index: usize) {
-        let mut position = index;
-        while position.wrapping_add(1) < self.length {
-            unsafe { self.data.wrapping_add(position).write(self.data.wrapping_add(position.wrapping_add(1)).read()) };
-            position = position.wrapping_add(1);
-        }
-        if index < self.length {
-            self.length = self.length.wrapping_sub(1);
-        }
-    }
-}
-
-// Thread#raise and Thread.handle_interrupt state, shared with the native
-// ThreadObject. `pending` and `masks` are guarded by `lock`; `wakeup` by
-// `sleep_lock`. Take the two locks separately. Delivering an interrupt
-// can call Ruby and wait for another mutex on this same sleep condition.
+// Thread#raise and Thread.handle_interrupt state. `pending` and `masks`
+// are guarded by `lock`; `wakeup` by `sleep_lock`. Take the two locks
+// separately. Delivering an interrupt can call Ruby and wait for another
+// mutex on this same sleep condition.
 #[repr(C)]
 struct QueuedInterrupts {
-    pending: ValueList,
-    masks: ValueList,
+    pending: Vec<Value>,
+    masks: Vec<Value>,
     delivering: Value,
 }
 
@@ -415,7 +376,6 @@ const CLOCK_MONOTONIC: c_int = 1;
 const CLOCK_REALTIME: c_int = 0;
 
 extern "C" {
-    fn realloc(pointer: *mut c_void, size: usize) -> *mut c_void;
     fn nat_rust_thread_current() -> Value;
     fn pthread_mutex_lock(mutex: *mut c_void) -> c_int;
     fn pthread_mutex_unlock(mutex: *mut c_void) -> c_int;
@@ -440,7 +400,7 @@ fn with_queued<R>(thread: Value, use_queued: impl FnOnce(&mut QueuedInterrupts) 
     let result = use_queued(queued);
     // Publish under the queue lock so a consumer cannot clear a concurrent
     // raise or kill. Masked exceptions must keep the flag set.
-    let pending = queued.pending.length != 0 || data.terminal_exception.load(Relaxed) != 0;
+    let pending = !queued.pending.is_empty() || data.terminal_exception.load(Relaxed) != 0;
     data.interrupts.pending.store(pending, core::sync::atomic::Ordering::Release);
     result
 }
@@ -518,16 +478,16 @@ fn timing_of(symbol: Value) -> RubyResult<Option<Timing>> {
 // ancestors decides; the most specific ancestor in that mask wins, as with
 // rescue. No match means :immediate. The caller holds the interrupt lock.
 fn timing_for(env: crate::env::EnvRef, state: &QueuedInterrupts, exception: Value) -> RubyResult<Timing> {
-    if state.masks.length == 0 {
+    if state.masks.is_empty() {
         return Ok(Timing::Immediate);
     }
     let class = send_with_arguments(env, exception, c"class", &[])?;
     let ancestors = send_with_arguments(env, class, c"ancestors", &[])?;
     let count = Gc::<ArrayObject>::from_value(ancestors).map(|handle| handle.len()).unwrap_or(0);
-    let mut mask_index = state.masks.length;
+    let mut mask_index = state.masks.len();
     while mask_index > 0 {
         mask_index = mask_index.wrapping_sub(1);
-        let Some(mask) = state.masks.get(mask_index) else { continue };
+        let Some(mask) = state.masks.get(mask_index).copied() else { continue };
         let mut ancestor_index = 0;
         while ancestor_index < count {
             let ancestor = Gc::<ArrayObject>::from_value(ancestors).and_then(|handle| handle.get(ancestor_index)).unwrap_or(Value::NIL);
@@ -575,7 +535,7 @@ fn deliver_pending(env: crate::env::EnvRef, thread: Value, checkpoint: Checkpoin
             return Ok(Next::Kill(terminal));
         }
         let mut index = 0;
-        while let Some(exception) = queued.pending.get(index) {
+        while let Some(exception) = queued.pending.get(index).copied() {
             let timing = timing_for(env, queued, exception)?;
             let deliverable = timing == Timing::Immediate || (checkpoint == Checkpoint::Blocking && timing == Timing::OnBlocking);
             if deliverable {
@@ -646,7 +606,7 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
         let immediate = with_queued(thread, |queued| -> RubyResult<bool> {
             let timing = timing_for(env, queued, exception)?;
             if timing != Timing::Immediate {
-                queued.pending.push(exception);
+                push_interrupt_value(&mut queued.pending, exception);
             }
             Ok(timing == Timing::Immediate)
         })?;
@@ -655,7 +615,7 @@ fn thread_raise(env: crate::env::EnvRef, thread: Value, args: MethodArgs) -> Rub
         }
         return Ok(Value::NIL);
     }
-    with_queued(thread, |queued| queued.pending.push(exception));
+    with_queued(thread, |queued| push_interrupt_value(&mut queued.pending, exception));
     notify(thread, false);
     wake_io(thread);
     Ok(Value::NIL)
@@ -687,9 +647,9 @@ fn thread_kill(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
         nat_rust_thread_set_aborting(thread);
         // The thread is dying, so queued raises are dropped; the latest one
         // becomes the cause for diagnostics.
-        if let Some(last) = queued.pending.last() {
+        if let Some(last) = queued.pending.last().copied() {
             nat_rust_exception_set_cause(exception, last);
-            queued.pending.length = 0;
+            queued.pending.clear();
         } else if queued.delivering.to_bits() != 0 && !queued.delivering.is_nil() {
             nat_rust_exception_set_cause(exception, queued.delivering);
         }
@@ -712,7 +672,7 @@ fn thread_kill(env: crate::env::EnvRef, thread: Value) -> RubyResult<Value> {
 
 fn pending_interrupt(env: crate::env::EnvRef, thread: Value, class: Option<Value>) -> RubyResult<bool> {
     with_queued(thread, |queued| {
-        if queued.pending.length == 0 {
+        if queued.pending.is_empty() {
             return Ok(false);
         }
         let Some(class) = class else { return Ok(true) };
@@ -721,7 +681,7 @@ fn pending_interrupt(env: crate::env::EnvRef, thread: Value, class: Option<Value
             return integer_error(env, c"TypeError", c"class or module required");
         }
         let mut index = 0;
-        while let Some(exception) = queued.pending.get(index) {
+        while let Some(exception) = queued.pending.get(index).copied() {
             if send_with_arguments(env, exception, c"is_a?", &[class])?.is_truthy() {
                 return Ok(true);
             }
@@ -750,20 +710,14 @@ fn push_interrupt_mask(env: crate::env::EnvRef, mask: Value) -> RubyResult<Value
     let hash = top_level_constant(env, c"Hash")?;
     let copy = send_with_arguments(env, hash, c"[]", &[mask])?;
     let copy = send_with_arguments(env, copy, c"freeze", &[])?;
-    with_queued(current_thread_value(), |queued| queued.masks.push(copy));
+    with_queued(current_thread_value(), |queued| push_interrupt_value(&mut queued.masks, copy));
     Ok(Value::NIL)
 }
 
 // Popping a :never frame can make queued exceptions deliverable.
 fn pop_interrupt_mask(env: crate::env::EnvRef) -> RubyResult<Value> {
     let thread = current_thread_value();
-    let popped = with_queued(thread, |queued| {
-        if queued.masks.length == 0 {
-            return false;
-        }
-        queued.masks.length = queued.masks.length.wrapping_sub(1);
-        true
-    });
+    let popped = with_queued(thread, |queued| queued.masks.pop().is_some());
     if !popped {
         return Ok(Value::NIL);
     }
@@ -1884,10 +1838,8 @@ extern "C" {
     fn nat_rust_set_thread_current(thread: Value);
     fn nat_rust_thread_current_exception_slot() -> *mut *mut c_void;
     fn nat_gc_scan_memory(visitor: *mut c_void, start: *const c_void, end: *const c_void, fake_stack: *mut c_void);
-    fn free(pointer: *mut c_void);
 }
 
-const THREAD_SIZE: usize = core::mem::size_of::<ThreadObject>();
 const SUSPEND_LAUNCHING: u32 = 0;
 const SUSPEND_RUNNING: u32 = 1;
 const SUSPEND_SUSPENDED: u32 = 2;
@@ -1906,16 +1858,14 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
     if platform.is_null() {
         return crate::errors::raise_no_memory();
     }
-    let cell = match crate::object::allocate_object(klass, crate::object::THREAD, THREAD_SIZE) {
-        Ok(cell) => cell,
-        Err(exit) => {
-            unsafe { nat_thread_platform_destroy(platform) };
-            return Err(exit);
+    let handles = unsafe {
+        InterruptHandles {
+            lock: nat_thread_platform_interrupt_mutex(platform),
+            sleep_lock: nat_thread_platform_sleep_mutex(platform),
+            sleep_cond: nat_thread_platform_sleep_cond(platform),
         }
     };
-    let empty = || ValueList { data: core::ptr::null_mut(), length: 0, capacity: 0 };
-    unsafe {
-        let Some(object) = crate::object::Gc::<ThreadObject>::from_value(Value::from_bits(cell as u64)) else { crate::abort() };
+    let object = Gc::<ThreadObject>::allocate_initialized(Value::from_bits(klass as u64), |object| unsafe {
         core::ptr::addr_of_mut!((*object.as_ptr()).data).write(ThreadData {
             args: crate::gc::GcCell::new(crate::array_storage::ArrayStorage::empty()),
             block: AtomicPtr::new(core::ptr::null_mut()),
@@ -1951,10 +1901,14 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             io_write: AtomicI32::new(-1),
             interrupts: ThreadInterrupts {
                 pending: AtomicBool::new(false),
-                queued: core::cell::UnsafeCell::new(QueuedInterrupts { pending: empty(), masks: empty(), delivering: Value::from_bits(0) }),
-                lock: nat_thread_platform_interrupt_mutex(platform),
-                sleep_lock: nat_thread_platform_sleep_mutex(platform),
-                sleep_cond: nat_thread_platform_sleep_cond(platform),
+                queued: core::cell::UnsafeCell::new(QueuedInterrupts {
+                    pending: Vec::new(),
+                    masks: Vec::new(),
+                    delivering: Value::from_bits(0),
+                }),
+                lock: handles.lock,
+                sleep_lock: handles.sleep_lock,
+                sleep_cond: handles.sleep_cond,
                 wakeup: core::sync::atomic::AtomicBool::new(false),
                 native_unblock: core::cell::UnsafeCell::new(None),
                 native_interrupt_generation: AtomicU64::new(0),
@@ -1964,8 +1918,14 @@ pub(crate) fn create_thread(klass: *mut c_void) -> RubyResult<Value> {
             dispatch_cache: AtomicPtr::new(core::ptr::null_mut()),
             allocations: crate::gc::LocalAllocations::new(),
         });
+    });
+    match object {
+        Ok(object) => Ok(object.value()),
+        Err(exit) => {
+            unsafe { nat_thread_platform_destroy(platform) };
+            Err(exit)
+        }
     }
-    Ok(Value::from_bits(cell as u64))
 }
 
 /// Thread.allocate.
@@ -2014,11 +1974,9 @@ pub(crate) unsafe fn trace_thread(thread: Value, visitor: *mut c_void) {
             index = index.wrapping_add(1);
         }
     };
-    let mark_list = |list: &ValueList| {
-        let mut index = 0;
-        while let Some(value) = list.get(index) {
+    let mark_list = |list: &[Value]| {
+        for &value in list {
             mark(value);
-            index = index.wrapping_add(1);
         }
     };
     // Every other thread is suspended, so the queue isn't changing.
@@ -2076,10 +2034,8 @@ pub(crate) fn thread_collectible(thread: Value) -> bool {
 /// `thread` is a Thread being collected.
 pub(crate) unsafe fn drop_thread(thread: Value) {
     let data = thread_data(thread);
-    let queued = unsafe { &*data.interrupts.queued.get() };
     unsafe {
-        free(queued.pending.data.cast());
-        free(queued.masks.data.cast());
+        core::ptr::drop_in_place(data.interrupts.queued.get());
         data.release_dispatch_cache();
         data.args.with(|args| args.free_buffer());
         (*data.mutexes.get()).free_buffer();

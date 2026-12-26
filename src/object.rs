@@ -1268,6 +1268,9 @@ fn singleton_name(env: crate::env::EnvRef, receiver: Value) -> RubyResult<crate:
         }
     }
     name.push(b'>');
+    if name.failed {
+        return crate::errors::raise_no_memory();
+    }
     Ok(name)
 }
 
