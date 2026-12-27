@@ -51,6 +51,7 @@ struct Unpacker {
     source: *mut c_void,
     // A copy of the source's bytes; unpack doesn't change the source.
     data: alloc::vec::Vec<u8>,
+    start: usize,
     index: usize,
     single: bool,
     first: Option<Value>,
@@ -599,6 +600,12 @@ impl Unpacker {
             b'v' => self.unpack_integers(token, 2, false, true),
             b'R' | b'r' => self.unpack_leb128(token, token.directive as u8 == b'r'),
             b'^' => self.append(Value::from_fixnum(self.index as i64)),
+            b'x' | b'@' if token.native_size => {
+                let padding = token.padding(self.env, self.index, self.start)?;
+                let mut skip = *token;
+                skip.count = padding as i32;
+                self.move_forward(&skip)
+            }
             b'w' => self.unpack_ber(token),
             b'X' => self.move_back(token),
             b'x' => self.move_forward(token),
@@ -645,6 +652,7 @@ pub(crate) fn string_unpack(env: crate::env::EnvRef, source: Value, directives: 
             env,
             source,
             data: crate::string_object::string_to_vec(source),
+            start: offset,
             index: offset,
             single,
             first: None,
