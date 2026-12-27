@@ -93,11 +93,9 @@ ruby_version_is "4.1" do
     end
 
     it "returns children names transcoded to the default internal encoding" do
-      NATFIXME 'EUC-KR is unavailable', exception: NameError, message: 'uninitialized constant Encoding::EUC_KR' do
-        Encoding.default_internal = Encoding::EUC_KR
-        children = Dir.scan(File.join(DirSpecs.mock_dir, 'special')).sort
-        children.first.first.encoding.should.equal?(Encoding::EUC_KR)
-      end
+      Encoding.default_internal = Encoding::EUC_KR
+      children = Dir.scan(File.join(DirSpecs.mock_dir, 'special')).sort
+      children.first.first.encoding.should.equal?(Encoding::EUC_KR)
     end
 
     it "raises a SystemCallError if called with a nonexistent directory" do
@@ -216,12 +214,10 @@ ruby_version_is "4.1" do
     end
 
     it "returns children names transcoded to the default internal encoding" do
-      NATFIXME 'EUC-KR is unavailable', exception: NameError, message: 'uninitialized constant Encoding::EUC_KR' do
-        Encoding.default_internal = Encoding::EUC_KR
-        @dir = Dir.new(File.join(DirSpecs.mock_dir, 'special'))
-        children = @dir.scan.sort
-        children.first.first.encoding.should.equal?(Encoding::EUC_KR)
-      end
+      Encoding.default_internal = Encoding::EUC_KR
+      @dir = Dir.new(File.join(DirSpecs.mock_dir, 'special'))
+      children = @dir.scan.sort
+      children.first.first.encoding.should.equal?(Encoding::EUC_KR)
     end
 
     it "returns the same result when called repeatedly" do

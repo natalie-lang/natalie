@@ -114,6 +114,23 @@ fn new_string(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
     crate::string_object::string_from_slice(bytes, encoding)
 }
 
+/// A filename must remain usable even if the internal encoding cannot represent it.
+pub(crate) fn external_string(bytes: &[u8], source: *mut c_void) -> RubyResult<Value> {
+    if number_of(source) == US_ASCII && !bytes.is_ascii() {
+        return new_string(bytes, encoding_object(BINARY));
+    }
+    let internal = super::nat_rust_default_internal_encoding();
+    if !internal.is_null() && internal != source {
+        let mut converted = Bytes::new();
+        let mut marker = 0;
+        let result = transcode_directly(number_of(source), number_of(internal), bytes, &mut converted, &mut marker)?;
+        if matches!(result, DirectOutcome::Converted) {
+            return new_string(&converted, internal);
+        }
+    }
+    new_string(bytes, source)
+}
+
 fn store(bytes: &[u8]) -> RubyResult<*mut c_void> {
     if bytes.is_empty() {
         return Ok(core::ptr::null_mut());

@@ -1,6 +1,24 @@
 require_relative '../spec_helper'
 
+require 'tmpdir'
+
 describe 'Dir' do
+  it 'transcodes representable filenames and preserves the others' do
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, '家'), '')
+      File.write(File.join(dir, '😀'), '')
+      original = Encoding.default_internal
+      begin
+        Encoding.default_internal = Encoding::EUC_KR
+        names = Dir.children(dir, encoding: 'UTF-8')
+        names.should.include?('家'.encode(Encoding::EUC_KR))
+        names.should.include?('😀')
+      ensure
+        Encoding.default_internal = original
+      end
+    end
+  end
+
   it 'expands nested braces around recursive globs' do
     base = File.expand_path('../support/dir_test', __dir__)
     Dir.glob('{**{,/*/**}/*.txt}', base: base).should == %w[bar.txt foo.txt]

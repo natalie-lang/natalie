@@ -59,11 +59,9 @@ describe "Dir.children" do
   end
 
   it "returns children transcoded to the default internal encoding" do
-    NATFIXME 'returns children transcoded to the default internal encoding', exception: NameError, message: 'uninitialized constant Encoding::EUC_KR' do
-      Encoding.default_internal = Encoding::EUC_KR
-      children = Dir.children(File.join(DirSpecs.mock_dir, 'special')).sort
-      children.first.encoding.should.equal?(Encoding::EUC_KR)
-    end
+    Encoding.default_internal = Encoding::EUC_KR
+    children = Dir.children(File.join(DirSpecs.mock_dir, 'special')).sort
+    children.first.encoding.should.equal?(Encoding::EUC_KR)
   end
 
   it "raises a SystemCallError if called with a nonexistent directory" do
@@ -128,12 +126,10 @@ describe "Dir#children" do
   end
 
   it "returns children transcoded to the default internal encoding" do
-    NATFIXME 'returns children transcoded to the default internal encoding', exception: NameError, message: 'uninitialized constant Encoding::EUC_KR' do
-      Encoding.default_internal = Encoding::EUC_KR
-      @dir = Dir.new(File.join(DirSpecs.mock_dir, 'special'))
-      children = @dir.children.sort
-      children.first.encoding.should.equal?(Encoding::EUC_KR)
-    end
+    Encoding.default_internal = Encoding::EUC_KR
+    @dir = Dir.new(File.join(DirSpecs.mock_dir, 'special'))
+    children = @dir.children.sort
+    children.first.encoding.should.equal?(Encoding::EUC_KR)
   end
 
   it "returns the same result when called repeatedly" do
