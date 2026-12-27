@@ -1267,8 +1267,7 @@ fn search_matches(block: &Block, element: Value, needle: Option<Value>) -> RubyR
     }
 }
 
-fn find_index(array: &Gc<ArrayObject>, block: &Block, needle: Option<Value>, reverse: bool) -> RubyResult<Value> {
-    let mut cursor = if reverse { array.len() } else { 0 };
+fn find_index(array: &Gc<ArrayObject>, block: &Block, needle: Option<Value>, reverse: bool, mut cursor: usize) -> RubyResult<Value> {
     loop {
         let index = if reverse {
             let Some(index) = cursor.checked_sub(1) else {
@@ -2204,10 +2203,19 @@ fn find_index_method(
     args: &crate::rust_method::MethodArgs,
     block: crate::Block<'_>,
     reverse: bool,
+    offset: Option<Value>,
 ) -> RubyResult<Value> {
     if args.len() == 0 && block.is_null() {
         let name = if reverse { c"rindex" } else { c"index" };
         let method = crate::value::intern_method_name(name)?;
+        if let Some(offset) = offset {
+            // Delay offset coercion until the enumerator is consumed.
+            let keywords = crate::hash_object::new_hash()?;
+            crate::hash_object::put_if_absent(env, keywords, crate::value::intern_method_name(c"offset")?, offset)?;
+            let frame = crate::args::Args::push_values(&[method, keywords], true)?;
+            let enum_for = crate::value::intern_method_name(c"enum_for")?;
+            return crate::value::forward_send(env, array, crate::symbol_object::SymbolRef::expect(enum_for), &frame, None, false);
+        }
         return crate::send_with_arguments(env, array, c"enum_for", &[method]);
     }
     if args.len() > 0 && !block.is_null() {
@@ -2216,7 +2224,27 @@ fn find_index_method(
     }
     let handle = array_of(env, array)?;
     let needle = if args.len() > 0 { Some(args.get(0)) } else { None };
-    find_index(&handle, &block, needle, reverse)
+    let cursor = if let Some(offset) = offset {
+        let position = native_index(env, offset)?;
+        // Coercion may resize the receiver. Reverse searches use an exclusive cursor.
+        let len = handle.len();
+        let position = if position < 0 {
+            let Some(index) = len.checked_add_signed(position as isize) else { return Ok(Value::NIL) };
+            index
+        } else {
+            position as usize
+        };
+        if reverse {
+            position.saturating_add(1).min(len)
+        } else {
+            position
+        }
+    } else if reverse {
+        handle.len()
+    } else {
+        0
+    };
+    find_index(&handle, &block, needle, reverse, cursor)
 }
 
 fn equal_arrays(env: crate::env::EnvRef, left: Value, right: Value, strict: bool) -> RubyResult<bool> {
@@ -2247,13 +2275,27 @@ crate::rust_method::rust_method!(nat_rust_array_clear, |env, array, _, _, _| {
     array_of(env, array)?.resize(0, Value::NIL);
     Ok(array)
 });
-crate::rust_method::rust_method!(nat_rust_array_index, |env, array, args, _, block| find_index_method(env, array, &args, block, false));
-crate::rust_method::rust_method!(nat_rust_array_rindex, |env, array, args, _, block| find_index_method(env, array, &args, block, true));
+crate::rust_method::rust_method!(nat_rust_array_index, |env, array, args, kw, block| find_index_method(
+    env,
+    array,
+    &args,
+    block,
+    false,
+    kw.get(0)
+));
+crate::rust_method::rust_method!(nat_rust_array_rindex, |env, array, args, kw, block| find_index_method(
+    env,
+    array,
+    &args,
+    block,
+    true,
+    kw.get(0)
+));
 crate::rust_method::rust_method!(nat_rust_array_include_p, |env, array, args, _, _| {
     let handle = array_of(env, array)?;
     let needle = args.get(0);
     let block = Block::empty(env);
-    let found = find_index(&handle, &block, Some(needle), false)?;
+    let found = find_index(&handle, &block, Some(needle), false, 0)?;
     Ok(Value::from_bool(!found.is_nil()))
 });
 crate::rust_method::rust_method!(nat_rust_array_eql, |env, array, args, _, _| {
