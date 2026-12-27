@@ -642,6 +642,21 @@ fn buffer_locked(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Key
     result
 }
 
+fn buffer_bit_count(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    let (offset, length) = span(env, receiver, args, 0)?;
+    assert_valid(env, receiver)?;
+    let state = state_of(receiver);
+    if offset > state.size || length > state.size.wrapping_sub(offset) {
+        return integer_error(env, c"ArgumentError", c"Specified offset+length exceeds source size!");
+    }
+    if length == 0 {
+        return Ok(Value::from_fixnum(0));
+    }
+    // The validated span is nonempty and no Ruby code runs while it is borrowed.
+    let bytes = unsafe { core::slice::from_raw_parts(state.base.wrapping_add(offset), length) };
+    Ok(Value::from_fixnum(bytes.iter().map(|byte| i64::from(byte.count_ones())).sum()))
+}
+
 fn buffer_slice(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let (offset, length) = span(env, receiver, args, 0)?;
     if offset.wrapping_add(length) > state_of(receiver).size {
@@ -895,6 +910,7 @@ rust_method!(nat_rust_io_buffer_for, buffer_for);
 rust_method!(nat_rust_io_buffer_string, buffer_string);
 rust_method!(nat_rust_io_buffer_map, buffer_map);
 rust_method!(nat_rust_io_buffer_initialize, buffer_initialize);
+rust_method!(nat_rust_io_buffer_bit_count, buffer_bit_count);
 rust_method!(nat_rust_io_buffer_size, |_, receiver, _, _, _| Ok(Value::from_fixnum(state_of(receiver).size as i64)));
 rust_method!(nat_rust_io_buffer_null, |_, receiver, _, _, _| Ok(Value::from_bool(state_of(receiver).base.is_null())));
 rust_method!(nat_rust_io_buffer_empty, |_, receiver, _, _, _| Ok(Value::from_bool(state_of(receiver).size == 0)));
