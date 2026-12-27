@@ -193,7 +193,7 @@ describe 'regexp' do
     end
 
     it 'uses character offsets for =~ and matches the last line directly for ~' do
-      regexp = Regexp.new('x')
+      regexp = Class.new(Regexp).new('x')
       index = regexp =~ 'éx'
       index.should == 1
       def regexp.=~(_input) = :override
@@ -327,7 +327,13 @@ describe 'regexp' do
         regexp.send(:initialize, 'x')
         'y'
       end
-      -> { regexp.send(:initialize, argument) }.should raise_error(TypeError, 'already initialized regexp')
+      initialize_regexp = -> { regexp.send(:initialize, argument) }
+      ruby_version_is ''...'4.1' do
+        initialize_regexp.should raise_error(TypeError, 'already initialized regexp')
+      end
+      ruby_version_is '4.1' do
+        initialize_regexp.should raise_error(FrozenError)
+      end
       regexp.source.should == 'x'
     end
   end
