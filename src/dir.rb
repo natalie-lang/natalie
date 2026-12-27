@@ -10,6 +10,10 @@ class Dir
       end
     end
 
+    def scan(path, encoding: nil, &block)
+      open(path, encoding:) { |dir| dir.scan(&block) }
+    end
+
     def children(path, encoding: nil) = open(path, encoding:, &:children)
     def entries(path, encoding: nil) = open(path, encoding:, &:entries)
 
@@ -344,6 +348,20 @@ class Dir
   def chdir(&)
     p = path
     Dir.chdir(p, &) if p
+  end
+
+  def scan
+    entries = [] unless block_given?
+    rewind
+    while (entry = rust_call!('nat_rust_dir_scan'))
+      next if entry.first == '.' || entry.first == '..'
+      if entries
+        entries << entry
+      else
+        yield(*entry)
+      end
+    end
+    entries
   end
 
   def each
