@@ -1,5 +1,26 @@
 class IO
   class Buffer
+    def self.new(*args, &block)
+      return Storage.new(*args, &block) if equal?(Buffer)
+      super
+    end
+
+    def self.allocate
+      raise TypeError, 'allocator undefined for IO::Buffer' if equal?(Buffer)
+      super
+    end
+
+    class Slice < Buffer
+      class << self
+        undef_method :for, :map, :string
+
+        def new(parent, *args)
+          raise TypeError, 'expected IO::Buffer' unless parent.is_a?(Buffer)
+          parent.slice(*args)
+        end
+      end
+    end
+
     def <=>(other)
       return unless other.is_a?(Buffer)
       return size <=> other.size unless size == other.size

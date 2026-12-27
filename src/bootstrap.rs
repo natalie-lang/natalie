@@ -373,7 +373,9 @@ fn build(boot: &Boot) -> RubyResult<()> {
     set_class_at(BuiltinClass::Io, io);
     boot.include(io, enumerable)?;
     unsafe { boot.integer_constants(io, core::ptr::addr_of!(nat_io_constants).cast()) }?;
-    boot.named_class(io, io, c"Buffer", Some(IO_BUFFER))?;
+    let buffer = boot.named_class(io, object, c"Buffer", Some(IO_BUFFER))?;
+    boot.named_class(buffer, buffer, c"Storage", Some(IO_BUFFER))?;
+    boot.named_class(buffer, buffer, c"Slice", Some(IO_BUFFER))?;
     let file = boot.named_class(object, io, c"File", Some(FILE))?;
     boot.include(file, enumerable)?;
     boot.named_module(object, c"FileTest")?;
