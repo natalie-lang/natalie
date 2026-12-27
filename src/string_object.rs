@@ -5417,6 +5417,10 @@ crate::rust_method::rust_method!(nat_rust_string_setbyte_method, |env, s, args, 
     Ok(value)
 });
 crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _| {
+    crate::errors::deprecation_warn(
+        env,
+        &[crate::errors::Part::Text(b"String#crypt is deprecated and will be removed in Ruby 4.2; use the string-crypt gem instead")],
+    )?;
     let mut text = string_to_vec(string_pointer(s));
     if text.contains(&0) {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"string contains null byte");
