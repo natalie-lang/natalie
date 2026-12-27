@@ -325,3 +325,21 @@ describe 'super after instance_exec changes self' do
     end
   end
 end
+
+describe 'super from a bound module method' do
+  it 'starts with the bound receiver even when a captured block changes self' do
+    mixin =
+      Module.new do
+        def itself
+          proc { super }
+        end
+      end
+    original = []
+    block = mixin.instance_method(:itself).bind_call(original)
+    GC.start
+    block.call.should.equal?(original)
+    ruby_version_is '4.1' do
+      42.instance_exec(&block).should == 42
+    end
+  end
+end

@@ -2436,8 +2436,8 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/unboundmethod
 
 - [-] core/unboundmethod/arity_spec.rb
-- [-] core/unboundmethod/bind_call_spec.rb
-- [-] core/unboundmethod/bind_spec.rb
+- [x] core/unboundmethod/bind_call_spec.rb
+- [x] core/unboundmethod/bind_spec.rb
 - [-] core/unboundmethod/clone_spec.rb
 - [-] core/unboundmethod/dup_spec.rb
 - [-] core/unboundmethod/eql_spec.rb

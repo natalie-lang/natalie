@@ -51,10 +51,8 @@ describe "UnboundMethod#bind_call" do
   end
 
   it "allows calling super for module methods bound to hierarchies that do not already have that module" do
-    NATFIXME 'allows calling super for module methods bound to hierarchies that do not already have that', exception: NoMethodError, message: 'super: no superclass method \'foo_super\' for an instance of UnboundMethodSpecs::Parent' do
-      p = UnboundMethodSpecs::Parent.new
+    p = UnboundMethodSpecs::Parent.new
 
-      @normal_um_super.bind_call(p).should == true
-    end
+    @normal_um_super.bind_call(p).should == true
   end
 end

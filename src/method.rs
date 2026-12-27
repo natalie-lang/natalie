@@ -384,6 +384,15 @@ pub(crate) fn resolve_super(lookup: &mut SuperLookup, current: MethodRef) -> Rub
     if !anchor_found && original != current {
         found = lookup_super(&lock, lookup, original, second, &mut anchor_found)?;
     }
+    // A module method bound to an unrelated object sits immediately before
+    // its receiver's normal lookup chain, without an entry in that chain.
+    if !anchor_found && crate::object::type_of(owner.value()) == crate::object::MODULE {
+        let start = crate::module_object::ModuleRef::expect_ptr(lookup.class);
+        if !crate::module_object::ancestors_include(Some(start), owner) {
+            let name = crate::symbol_object::SymbolRef::expect_ptr(lookup.name);
+            found = crate::module_object::lookup_method(&lock, start, name, None, &mut false).and_then(|entry| entry.method);
+        }
+    }
     if let Some(found) = found {
         crate::thread_object::with_dispatch_cache(|cache| {
             cache.prepare(&lock, global.method_cache_version());
