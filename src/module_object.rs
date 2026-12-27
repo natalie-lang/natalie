@@ -1537,7 +1537,10 @@ fn defined_method(env: crate::env::EnvRef, module: Value, name: Value) -> RubyRe
     })
 }
 
-crate::rust_method::rust_method!(nat_rust_module_method_defined_p, |env, m, args, _, _| { method_defined(env, m, args, |v| v != 0) });
+crate::rust_method::rust_method!(nat_rust_module_method_defined_p, |env, m, args, _, _| {
+    let include_private = args.len() == 3 && args.get(2).is_truthy();
+    method_defined(env, m, args, |v| include_private || v != 0)
+});
 crate::rust_method::rust_method!(nat_rust_module_private_method_defined_p, |env, m, args, _, _| {
     method_defined(env, m, args, |v| v == 0)
 });

@@ -1490,7 +1490,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/module/lt_spec.rb
 - [-] core/module/lte_spec.rb
 - [x] core/module/method_added_spec.rb
-- [ ] core/module/method_defined_spec.rb
+- [x] core/module/method_defined_spec.rb
 - [ ] core/module/method_removed_spec.rb
 - [ ] core/module/method_undefined_spec.rb
 - [ ] core/module/module_eval_spec.rb

@@ -787,7 +787,7 @@ gen.rust_binding('Module', 'public_method_defined?', 'nat_rust_module_public_met
 gen.rust_binding('Module', 'singleton_class?', 'nat_rust_module_singleton_class_p', argc: 0)
 gen.rust_binding('Module', 'protected_method_defined?', 'nat_rust_module_protected_method_defined_p', argc: 1..2)
 gen.rust_binding('Module', 'private_method_defined?', 'nat_rust_module_private_method_defined_p', argc: 1..2)
-gen.rust_binding('Module', 'method_defined?', 'nat_rust_module_method_defined_p', argc: 1..2)
+gen.rust_binding('Module', 'method_defined?', 'nat_rust_module_method_defined_p', argc: 1..3)
 gen.rust_binding('Module', 'method_added', 'nat_rust_noop_hook', argc: 1, visibility: :private)
 gen.rust_binding('Module', 'module_eval', 'nat_rust_module_eval_method', argc: :any, pass_block: true, aliases: ['class_eval'])
 gen.rust_binding('Module', 'module_exec', 'nat_rust_module_exec_method', argc: :any, pass_block: true, aliases: ['class_exec'])
