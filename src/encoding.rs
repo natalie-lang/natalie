@@ -1145,6 +1145,11 @@ pub(crate) unsafe fn nat_rust_define_encodings(
     }
 }
 
+pub(crate) const DEFAULT_EXTERNAL: u8 = 0;
+pub(crate) const DEFAULT_INTERNAL: u8 = 1;
+const LOCALE: u8 = 2;
+const FILESYSTEM: u8 = 3;
+
 // The Encoding objects by number, and the default encodings by kind
 // (external, internal, locale, filesystem). The Encoding constants keep
 // them alive.
@@ -1169,9 +1174,6 @@ pub(crate) extern "C" fn nat_rust_encoding_set_default(kind: u8, encoding: *mut 
         slot.store(encoding, Ordering::Release);
     }
 }
-
-const DEFAULT_EXTERNAL: u8 = 0;
-const DEFAULT_INTERNAL: u8 = 1;
 
 #[no_mangle]
 pub(crate) extern "C" fn nat_rust_binary_encoding() -> *mut core::ffi::c_void {
@@ -1258,17 +1260,12 @@ pub(crate) fn encoding_name_at(number: usize, index: usize) -> Option<&'static C
 pub(crate) use methods::{encoding_named, find as find_encoding, special_encoding};
 
 pub(crate) mod methods {
-    use super::{is_ascii_compatible, is_dummy, ENCODING_NAMES};
+    use super::{
+        is_ascii_compatible, is_dummy, nat_rust_encoding_default, nat_rust_encoding_object, nat_rust_encoding_set_default,
+        DEFAULT_EXTERNAL, DEFAULT_INTERNAL, ENCODING_NAMES, FILESYSTEM, LOCALE,
+    };
     use crate::{rust_method::rust_method, send_with_arguments, RubyResult, Value};
     use core::ffi::{c_char, c_void, CStr};
-
-    // Keep in sync with EncodingObject::default_external and friends.
-    const EXTERNAL: u8 = 0;
-    const INTERNAL: u8 = 1;
-    const LOCALE: u8 = 2;
-    const FILESYSTEM: u8 = 3;
-
-    use super::{nat_rust_encoding_default, nat_rust_encoding_object, nat_rust_encoding_set_default};
 
     extern "C" {
         fn nl_langinfo(item: core::ffi::c_int) -> *const c_char;
@@ -1330,7 +1327,7 @@ pub(crate) mod methods {
             index = index.wrapping_add(1);
         }
         let markers: [(u8, &CStr); 4] =
-            [(LOCALE, c"locale"), (EXTERNAL, c"external"), (FILESYSTEM, c"filesystem"), (INTERNAL, c"internal")];
+            [(LOCALE, c"locale"), (DEFAULT_EXTERNAL, c"external"), (FILESYSTEM, c"filesystem"), (DEFAULT_INTERNAL, c"internal")];
         let mut marker = 0;
         while let Some(&(kind, name)) = markers.get(marker) {
             if default(kind).to_bits() == encoding.to_bits() {
@@ -1377,7 +1374,7 @@ pub(crate) mod methods {
     // unset default internal is nil.
     pub(crate) fn special_encoding(bytes: &[u8]) -> Option<Value> {
         let specials: [(&CStr, u8); 4] =
-            [(c"internal", INTERNAL), (c"external", EXTERNAL), (c"locale", LOCALE), (c"filesystem", FILESYSTEM)];
+            [(c"internal", DEFAULT_INTERNAL), (c"external", DEFAULT_EXTERNAL), (c"locale", LOCALE), (c"filesystem", FILESYSTEM)];
         let mut special = 0;
         while let Some(&(word, kind)) = specials.get(special) {
             if word.to_bytes().eq_ignore_ascii_case(bytes) {
@@ -1429,7 +1426,7 @@ pub(crate) mod methods {
 
     fn set_default(env: crate::env::EnvRef, kind: u8, value: Value) -> RubyResult<Value> {
         if value.is_nil() {
-            if kind == EXTERNAL {
+            if kind == DEFAULT_EXTERNAL {
                 return crate::integer_methods::integer_error(env, c"ArgumentError", c"default external cannot be nil");
             }
             nat_rust_encoding_set_default(kind, core::ptr::null_mut());
@@ -1443,7 +1440,7 @@ pub(crate) mod methods {
         };
         let pointer = if found.is_nil() { core::ptr::null_mut() } else { found.to_bits() as *mut c_void };
         nat_rust_encoding_set_default(kind, pointer);
-        if kind == EXTERNAL {
+        if kind == DEFAULT_EXTERNAL {
             nat_rust_encoding_set_default(FILESYSTEM, pointer);
         }
         Ok(default(kind))
@@ -1492,10 +1489,10 @@ pub(crate) mod methods {
     }
 
     rust_method!(nat_rust_encoding_aliases, |env, _, _, _, _| aliases(env));
-    rust_method!(nat_rust_encoding_default_external, |_, _, _, _, _| Ok(default(EXTERNAL)));
-    rust_method!(nat_rust_encoding_set_default_external, |env, _, args, _, _| set_default(env, EXTERNAL, args.get(0)));
-    rust_method!(nat_rust_encoding_default_internal, |_, _, _, _, _| Ok(default(INTERNAL)));
-    rust_method!(nat_rust_encoding_set_default_internal, |env, _, args, _, _| set_default(env, INTERNAL, args.get(0)));
+    rust_method!(nat_rust_encoding_default_external, |_, _, _, _, _| Ok(default(DEFAULT_EXTERNAL)));
+    rust_method!(nat_rust_encoding_set_default_external, |env, _, args, _, _| set_default(env, DEFAULT_EXTERNAL, args.get(0)));
+    rust_method!(nat_rust_encoding_default_internal, |_, _, _, _, _| Ok(default(DEFAULT_INTERNAL)));
+    rust_method!(nat_rust_encoding_set_default_internal, |env, _, args, _, _| set_default(env, DEFAULT_INTERNAL, args.get(0)));
     rust_method!(nat_rust_encoding_locale_charmap, |_, _, _, _, _| locale_charmap());
     rust_method!(nat_rust_encoding_find, |env, _, args, _, _| find(env, args.get(0)));
     rust_method!(nat_rust_encoding_compatible_p, |env, _, args, _, _| {
@@ -1520,7 +1517,7 @@ pub(crate) mod methods {
             let locale = find(env, charmap)?;
             let pointer = locale.to_bits() as *mut c_void;
             nat_rust_encoding_set_default(LOCALE, pointer);
-            nat_rust_encoding_set_default(EXTERNAL, pointer);
+            nat_rust_encoding_set_default(DEFAULT_EXTERNAL, pointer);
             nat_rust_encoding_set_default(FILESYSTEM, pointer);
             Ok(locale)
         })();

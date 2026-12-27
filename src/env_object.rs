@@ -158,7 +158,7 @@ rust_call!(nat_rust_env_pairs, env_pairs);
 // A String from the environment, in the default internal encoding when there
 // is one.
 fn nat_rust_env_string(bytes: &[u8]) -> RubyResult<Value> {
-    let internal = crate::encoding::nat_rust_encoding_default(1);
+    let internal = crate::encoding::nat_rust_default_internal_encoding();
     let encoding =
         if Value::from_bits(internal as u64).is_nil() || internal.is_null() { crate::string_object::utf8_encoding() } else { internal };
     crate::string_object::string_from_slice(bytes, encoding)
