@@ -28,6 +28,7 @@ class IO
     NETWORK_ENDIAN = BIG_ENDIAN
     HOST_ENDIAN = rust_call!('nat_rust_io_buffer_host_little_endian') ? LITTLE_ENDIAN : BIG_ENDIAN
     PAGE_SIZE = rust_call!('nat_rust_io_buffer_page_size')
+    MAP_ALIGNMENT = PAGE_SIZE
     default_size = ENV['RUBY_IO_BUFFER_DEFAULT_SIZE'].to_i
     DEFAULT_SIZE = default_size > 0 ? default_size : [64 * 1024, PAGE_SIZE].max
   end

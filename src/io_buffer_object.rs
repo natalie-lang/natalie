@@ -424,6 +424,7 @@ fn attach_string(buffer: Value, string: Value, flags: u32) {
 }
 
 fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
     let io = args.get(0);
     let fd = file_descriptor(env, io)?;
     let class = crate::top_level_constant(env, c"IO")?;
@@ -440,7 +441,17 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
             return integer_error(env, c"ArgumentError", c"Size can't be zero!");
         }
         if size > file_size as usize {
-            return integer_error(env, c"ArgumentError", c"Size can't be larger than file size!");
+            return raise(
+                env,
+                c"ArgumentError",
+                &[
+                    Part::Text(b"Size ("),
+                    Part::Unsigned(size as u64),
+                    Part::Text(b") can't be larger than file size ("),
+                    Part::Integer(file_size),
+                    Part::Text(b")"),
+                ],
+            );
         }
     }
     let mut offset: i64 = 0;
@@ -448,7 +459,21 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
         let value = coerce_value(env, args.get(2), ValueConversion::Integer)?;
         offset = value.as_fixnum().unwrap_or(i64::MAX);
         if offset < 0 {
-            return integer_error(env, c"ArgumentError", c"Offset can't be negative!");
+            return raise(env, c"ArgumentError", &[Part::Text(b"Offset ("), Part::Integer(offset), Part::Text(b") can't be negative!")]);
+        }
+        let alignment = page_size() as i64;
+        if offset.checked_rem(alignment) != Some(0) {
+            return raise(
+                env,
+                c"ArgumentError",
+                &[
+                    Part::Text(b"Offset ("),
+                    Part::Integer(offset),
+                    Part::Text(b") must be a multiple of IO::Buffer::MAP_ALIGNMENT ("),
+                    Part::Integer(alignment),
+                    Part::Text(b")!"),
+                ],
+            );
         }
         if offset >= file_size {
             return integer_error(env, c"ArgumentError", c"Offset too large!");
@@ -457,7 +482,21 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
         if !size_given {
             size = remaining;
         } else if remaining < size {
-            return integer_error(env, c"ArgumentError", c"Offset too large!");
+            let maximum = file_size.wrapping_sub(size as i64);
+            let aligned = maximum.wrapping_sub(maximum.checked_rem(alignment).unwrap_or(0));
+            return raise(
+                env,
+                c"ArgumentError",
+                &[
+                    Part::Text(b"Offset ("),
+                    Part::Integer(offset),
+                    Part::Text(b") can't be larger than "),
+                    Part::Integer(aligned),
+                    Part::Text(b" for requested size ("),
+                    Part::Unsigned(size as u64),
+                    Part::Text(b")"),
+                ],
+            );
         }
     }
     let requested = if args.len() > 3 { flags_argument(env, args.get(3))? } else { 0 };
