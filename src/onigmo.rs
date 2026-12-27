@@ -52,6 +52,7 @@ extern "C" {
     static OnigEncodingUTF_16LE: OnigEncodingType;
     static OnigEncodingUTF_32BE: OnigEncodingType;
     static OnigEncodingUTF_32LE: OnigEncodingType;
+    static OnigEncodingEUC_KR: OnigEncodingType;
     static OnigEncodingEUC_JP: OnigEncodingType;
     static OnigEncodingShift_JIS: OnigEncodingType;
     static OnigEncodingKOI8_R: OnigEncodingType;
@@ -83,7 +84,7 @@ pub(crate) const CODE_TO_MBC_MAXLEN: usize = 7;
 
 // Natalie encoding numbers (encodings.hpp) and the Onigmo encoding each uses.
 // Encodings missing here use ASCII.
-fn table() -> [(usize, Onig); 32] {
+fn table() -> [(usize, Onig); 33] {
     [
         (2, &raw const OnigEncodingASCII),
         (27, &raw const OnigEncodingISO_8859_1),
@@ -107,6 +108,7 @@ fn table() -> [(usize, Onig); 32] {
         (5, &raw const OnigEncodingUTF_32BE),
         (4, &raw const OnigEncodingUTF_32LE),
         (9, &raw const OnigEncodingEUC_JP),
+        (crate::encoding::EUC_KR, &raw const OnigEncodingEUC_KR),
         (8, &raw const OnigEncodingShift_JIS),
         (42, &raw const OnigEncodingKOI8_R),
         (43, &raw const OnigEncodingKOI8_U),
