@@ -74,7 +74,9 @@ describe 'symbol' do
       GC.start
       symbol.name.object_id.should == name_id
       symbol.name.should.frozen?
-      symbol.to_s.should_not.frozen?
+      ruby_version_is '4.1' do
+        symbol.to_s.object_id.should == name_id
+      end
     end
   end
 

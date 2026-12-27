@@ -5768,11 +5768,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated.load(core::sync::atomic::Ordering::Relaxed) as u64)) };
 }
 
-// Marks a String from Symbol#to_s, which warns before its first mutation.
-pub(crate) fn chilled_by_symbol(string: Value) -> bool {
-    Gc::<StringObject>::from_value(string).is_some_and(|string| string.chilled() == 2)
-}
-
 pub(crate) fn copy_chilled(source: Value, copy: Value) {
     let (Some(source), Some(copy)) = (Gc::<StringObject>::from_value(source), Gc::<StringObject>::from_value(copy)) else { return };
     if source.chilled() != 0 {
@@ -5783,12 +5778,6 @@ pub(crate) fn copy_chilled(source: Value, copy: Value) {
 pub(crate) fn unset_chilled(string: Value) {
     if let Some(string) = Gc::<StringObject>::from_value(string) {
         string.set_chilled(0);
-    }
-}
-
-pub(crate) fn set_chilled_by_symbol(string: Value) {
-    if let Some(string) = Gc::<StringObject>::from_value(string) {
-        string.set_chilled(2);
     }
 }
 

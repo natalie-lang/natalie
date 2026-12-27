@@ -320,26 +320,15 @@ pub(crate) fn assert_not_frozen(env: crate::env::EnvRef, value: Value) -> RubyRe
         return errors::raise(env, c"FrozenError", &[errors::Part::Display(message)]);
     }
     if chilled {
-        warn_chilled(env, value)?;
+        warn_chilled(env)?;
         crate::string_object::unset_chilled(value);
     }
     Ok(())
 }
 
 /// Warns that a chilled String will be frozen in the future.
-pub(crate) fn warn_chilled(env: crate::env::EnvRef, string: Value) -> RubyResult<()> {
-    if crate::string_object::chilled_by_symbol(string) {
-        errors::deprecation_warn(
-            env,
-            &[
-                errors::Part::Text(b"string returned by :"),
-                errors::Part::Display(string),
-                errors::Part::Text(b".to_s will be frozen in the future"),
-            ],
-        )
-    } else {
-        errors::deprecation_warn(env, &[errors::Part::Text(b"literal string will be frozen in the future")])
-    }
+pub(crate) fn warn_chilled(env: crate::env::EnvRef) -> RubyResult<()> {
+    errors::deprecation_warn(env, &[errors::Part::Text(b"literal string will be frozen in the future")])
 }
 
 fn frozen_message(env: crate::env::EnvRef, value: Value) -> RubyResult<Value> {

@@ -1234,7 +1234,7 @@ fn nat_rust_install_singleton(env: crate::env::EnvRef, receiver: Value, singleto
         nat_rust_freeze_singleton_if_needed(receiver, singleton);
     }
     let chilled = is_string(receiver) && crate::string_object::string_is_chilled(receiver.to_bits() as *const c_void);
-    let outcome = if chilled { crate::warn_chilled(env, receiver).map(|()| singleton) } else { Ok(singleton) };
+    let outcome = if chilled { crate::warn_chilled(env).map(|()| singleton) } else { Ok(singleton) };
     outcome
 }
 
