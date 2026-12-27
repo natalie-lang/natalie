@@ -9,6 +9,11 @@ class String
     byte && byte[lsb_first ? index % 8 : 7 - index % 8]
   end
 
+  def bit_set?(index, lsb_first: true)
+    bit = bit_get(index, lsb_first: lsb_first)
+    bit == 1 unless bit.nil?
+  end
+
   private def check_bit_order(order)
     unless true.equal?(order) || false.equal?(order)
       raise ArgumentError, "expected true or false as lsb_first: #{order.inspect}"
