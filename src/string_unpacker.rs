@@ -445,6 +445,37 @@ impl Unpacker {
         Ok(())
     }
 
+    fn unpack_leb128(&mut self, token: &PackToken, signed: bool) -> RubyResult<()> {
+        let mut remaining = token.count.max(0) as usize;
+        if token.count < 0 {
+            remaining = 1;
+        }
+        while if token.star { !self.at_end() } else { remaining > 0 } {
+            remaining = remaining.saturating_sub(1);
+            let start = self.index;
+            let mut result = Value::NIL;
+            while !self.at_end() {
+                let byte = self.next_byte();
+                if byte & 0x80 == 0 {
+                    // Decode backwards, extending the sign of the final group.
+                    result = Value::from_fixnum(if signed && byte & 0x40 != 0 { -1 } else { 0 });
+                    for index in (start..self.index).rev() {
+                        result = combine(self, result, u64::from(self.byte_at(index) & 0x7f), 7)?;
+                    }
+                    break;
+                }
+            }
+            if token.star && result.is_nil() {
+                break;
+            }
+            self.append(result)?;
+            if self.single {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     fn unpack_ber(&mut self, token: &PackToken) -> RubyResult<()> {
         let consumed = self.take_bytes(token, |unpacker, mut byte| {
             let mut result = Value::from_fixnum(0);
@@ -566,6 +597,7 @@ impl Unpacker {
             b'u' => self.unpack_uuencoded(),
             b'V' => self.unpack_integers(token, 4, false, true),
             b'v' => self.unpack_integers(token, 2, false, true),
+            b'R' | b'r' => self.unpack_leb128(token, token.directive as u8 == b'r'),
             b'^' => self.append(Value::from_fixnum(self.index as i64)),
             b'w' => self.unpack_ber(token),
             b'X' => self.move_back(token),

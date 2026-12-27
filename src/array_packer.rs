@@ -707,6 +707,23 @@ impl Packer {
                         }
                     }
                 }
+                b'r' | b'R' => {
+                    let signed = directive == b'r';
+                    if !signed && is_negative(integer) {
+                        return crate::integer_methods::integer_error(packer.env, c"ArgumentError", c"can't compress negative numbers");
+                    }
+                    let mut value = integer;
+                    loop {
+                        let byte = (low_bits(value) & 0x7f) as u8;
+                        value = crate::send_operation(packer.env, value, c">>", Value::from_fixnum(7))?;
+                        let extension = if signed && byte & 0x40 != 0 { -1 } else { 0 };
+                        if value.as_fixnum() == Some(extension) {
+                            packer.output.push(byte)?;
+                            break;
+                        }
+                        packer.output.push(byte | 0x80)?;
+                    }
+                }
                 b'w' => {
                     if is_negative(integer) {
                         packer.error(PackError::NegativeCompression, integer, 0)?;
@@ -756,9 +773,8 @@ impl Packer {
         let count = if token.count < 0 { 1 } else { token.count as usize };
         match if token.unknown { 0 } else { token.directive as u8 } {
             b'A' | b'a' | b'B' | b'b' | b'H' | b'h' | b'M' | b'm' | b'P' | b'p' | b'u' | b'Z' => self.pack_string(token),
-            b'C' | b'c' | b'I' | b'i' | b'J' | b'j' | b'L' | b'l' | b'N' | b'n' | b'Q' | b'q' | b'S' | b's' | b'U' | b'V' | b'v' | b'w' => {
-                self.pack_integers(token)
-            }
+            b'C' | b'c' | b'I' | b'i' | b'J' | b'j' | b'L' | b'l' | b'N' | b'n' | b'Q' | b'q' | b'S' | b's' | b'U' | b'V' | b'v' | b'w'
+            | b'r' | b'R' => self.pack_integers(token),
             b'D' | b'd' | b'E' | b'e' | b'F' | b'f' | b'G' | b'g' => self.pack_floats(token),
             b'x' => {
                 if !token.star {
