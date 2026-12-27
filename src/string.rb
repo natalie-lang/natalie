@@ -36,6 +36,17 @@ class String
     count
   end
 
+  def bit_set(
+    offset,
+    length = (
+      omitted = true
+      nil
+    ),
+    lsb_first: true
+  )
+    each_bit_mask(offset, length, omitted, lsb_first, true) { |index, mask| setbyte(index, getbyte(index) | mask) }
+  end
+
   private def check_bit_order(order)
     unless true.equal?(order) || false.equal?(order)
       raise ArgumentError, "expected true or false as lsb_first: #{order.inspect}"
