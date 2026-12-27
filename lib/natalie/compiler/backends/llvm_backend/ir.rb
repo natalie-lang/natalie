@@ -8,7 +8,7 @@ module Natalie
       # conservative GC roots, so loops use a bounded amount of native stack.
       class IR
         # ParamKind in method.hpp; the bridge asserts this C-layout metadata ABI.
-        PARAMETER_KINDS = %i[req opt rest keyreq key keyrest nokey block].freeze
+        PARAMETER_KINDS = %i[req opt rest keyreq key keyrest nokey block noblock].freeze
 
         # LLVM can use printable ASCII directly except for quotes and backslashes.
         STRING_BYTES_TO_ESCAPE = /["\\]|[^\x20-\x7e]/n
