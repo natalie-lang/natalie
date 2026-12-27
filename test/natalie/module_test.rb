@@ -906,4 +906,17 @@ describe 'Module alias lookup' do
     end
     mod.method_defined?(:description).should == true
   end
+
+  it 'warns when aliasing a method from a prepended module' do
+    mixin = Module.new { def greeting = :hi }
+    klass = Class.new { prepend mixin }
+    operation = -> { klass.alias_method(:hello, :greeting) }
+    ruby_version_is ''...'4.1' do
+      operation.call
+    end
+    ruby_version_is '4.1' do
+      operation.should complain(/defined in a prepended module/)
+    end
+    klass.new.hello.should == :hi
+  end
 end

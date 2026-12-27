@@ -2426,6 +2426,33 @@ fn read_aliased_method(env: crate::env::EnvRef, owner: Value, name: *mut c_void)
     use crate::errors::{deprecation_warn, Part};
     let symbol = Value::from_bits(name as u64);
     if let Some((Some(method), visibility)) = find_method(module, name) {
+        // Only prepends before this receiver's origin trigger the warning.
+        let start = ModuleRef::expect(owner);
+        if start.is_origin_hollow() {
+            let mut current = start.next_ancestor();
+            while let Some(node) = current {
+                let source = node.constant_owner();
+                if source == start {
+                    break;
+                }
+                if source.as_void() == crate::method::method_owner(method) {
+                    deprecation_warn(
+                        env,
+                        &[
+                            Part::Text(b"aliasing "),
+                            Part::Display(owner),
+                            Part::Text(b"#"),
+                            crate::symbol_object::name_part(symbol),
+                            Part::Text(b" defined in a prepended module "),
+                            Part::Display(source.value()),
+                            Part::Text(b" is deprecated and will be removed in Ruby 4.3"),
+                        ],
+                    )?;
+                    break;
+                }
+                current = node.next_ancestor();
+            }
+        }
         return Ok((method, visibility));
     }
     if nat_rust_is_module_owner(module) {
