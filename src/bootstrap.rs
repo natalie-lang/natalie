@@ -497,7 +497,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
     boot.extend(env_object, enumerable)?;
 
     let ruby = boot.named_module(object, c"Ruby")?;
-    let version = boot.frozen_string(c"4.0.0")?;
+    let version = boot.frozen_string(c"4.1.0")?;
     boot.const_set(object, c"RUBY_VERSION", version)?;
     boot.const_set(ruby, c"VERSION", version)?;
     let copyright = boot.frozen_string(c"natalie - Copyright (c) 2025 Tim Morgan and contributors")?;
@@ -517,7 +517,7 @@ fn build(boot: &Boot) -> RubyResult<()> {
         }
         Ok(())
     };
-    append(&mut text, c"natalie (like ruby 4.0.0) (", usize::MAX)?;
+    append(&mut text, c"natalie (like ruby 4.1.0) (", usize::MAX)?;
     append(&mut text, release_date_text, usize::MAX)?;
     append(&mut text, c" revision ", usize::MAX)?;
     append(&mut text, revision_text, 10)?;
