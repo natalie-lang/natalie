@@ -335,6 +335,7 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         EXCEPTION => crate::exception_object::copy_exception,
         FLOAT => crate::float_object::copy_float,
         HASH => crate::hash_object::copy_hash,
+        IO_BUFFER => crate::io_buffer_object::copy_buffer,
         MATCH_DATA => crate::match_data_object::copy_match_data,
         MODULE => crate::module_object::copy_module,
         OBJECT => copy_object,

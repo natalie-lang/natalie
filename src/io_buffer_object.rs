@@ -1059,6 +1059,25 @@ fn io_buffer_state(buffer: Value) -> *mut BufferState {
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *mut BufferState }
 }
 
+pub(crate) fn copy_buffer(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+    let copy = construct_io_buffer(crate::object::real_class(source))?;
+    assert_valid(env, source)?;
+    if parent_buffer(state_of(source)).is_some() {
+        let original = state_of(source);
+        let slice = state_of(copy);
+        slice.source = original.source;
+        slice.offset = original.offset;
+        slice.size = original.size;
+        return Ok(copy);
+    }
+    let size = state_of(source).size;
+    allocate_into(env, copy, size, default_flags(size))?;
+    if size > 0 {
+        unsafe { memcpy(state_of(copy).base.cast(), state_of(source).base.cast(), size) };
+    }
+    Ok(copy)
+}
+
 /// IO::Buffer.allocate. The state starts zeroed: no memory and no source.
 pub(crate) fn construct_io_buffer(klass: Value) -> RubyResult<Value> {
     crate::object::allocate_object(klass.to_bits() as *mut c_void, crate::object::IO_BUFFER, BUFFER_SIZE)
