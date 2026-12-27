@@ -668,16 +668,25 @@ fn buffer_transfer(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: K
     Ok(target)
 }
 
+fn lock_owner(mut buffer: Value) -> Value {
+    while let Some(parent) = parent_buffer(state_of(buffer)) {
+        buffer = parent;
+    }
+    buffer
+}
+
 fn buffer_locked(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
-    if state_of(receiver).flags & LOCKED != 0 {
-        return buffer_error(env, c"LockedError", c"Buffer already locked!");
+    assert_valid(env, receiver)?;
+    let owner = lock_owner(receiver);
+    if state_of(owner).flags & LOCKED != 0 {
+        return block.run(&[receiver]);
     }
-    state_of(receiver).flags |= LOCKED;
+    state_of(owner).flags |= LOCKED;
     let result = block.run(&[receiver]);
-    state_of(receiver).flags &= !LOCKED;
+    state_of(owner).flags &= !LOCKED;
     result
 }
 
@@ -980,7 +989,7 @@ rust_method!(nat_rust_io_buffer_external, |_, receiver, _, _, _| flag(receiver, 
 rust_method!(nat_rust_io_buffer_internal, |_, receiver, _, _, _| flag(receiver, INTERNAL));
 rust_method!(nat_rust_io_buffer_mapped, |_, receiver, _, _, _| flag(receiver, MAPPED));
 rust_method!(nat_rust_io_buffer_shared, |_, receiver, _, _, _| flag(receiver, SHARED));
-rust_method!(nat_rust_io_buffer_locked_p, |_, receiver, _, _, _| flag(receiver, LOCKED));
+rust_method!(nat_rust_io_buffer_locked_p, |_, receiver, _, _, _| flag(lock_owner(receiver), LOCKED));
 rust_method!(nat_rust_io_buffer_private, |_, receiver, _, _, _| flag(receiver, PRIVATE));
 rust_method!(nat_rust_io_buffer_readonly, |_, receiver, _, _, _| Ok(Value::from_bool(readonly(receiver))));
 rust_method!(nat_rust_io_buffer_free, buffer_free);
