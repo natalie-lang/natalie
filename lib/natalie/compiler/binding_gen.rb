@@ -550,6 +550,7 @@ gen.rust_binding('IO::Buffer', 'for', 'nat_rust_io_buffer_for', argc: 1, ruby_me
 gen.rust_binding('IO::Buffer', 'string', 'nat_rust_io_buffer_string', argc: 1, ruby_method_type: :class, pass_block: true)
 gen.rust_binding('IO::Buffer', 'map', 'nat_rust_io_buffer_map', argc: 1..4, ruby_method_type: :class)
 gen.rust_binding('IO::Buffer::Storage', 'initialize', 'nat_rust_io_buffer_initialize', argc: 0..2, visibility: :private)
+gen.rust_binding('IO::Buffer', 'source', 'nat_rust_io_buffer_source', argc: 0)
 gen.rust_binding('IO::Buffer', 'bit_count', 'nat_rust_io_buffer_bit_count', argc: 0..2)
 gen.rust_binding('IO::Buffer', 'get_values', 'nat_rust_io_buffer_get_values', argc: 2)
 gen.rust_binding('IO::Buffer', 'size', 'nat_rust_io_buffer_size', argc: 0)

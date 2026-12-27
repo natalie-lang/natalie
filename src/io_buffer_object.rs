@@ -976,6 +976,10 @@ rust_method!(nat_rust_io_buffer_for, buffer_for);
 rust_method!(nat_rust_io_buffer_string, buffer_string);
 rust_method!(nat_rust_io_buffer_map, buffer_map);
 rust_method!(nat_rust_io_buffer_initialize, buffer_initialize);
+rust_method!(nat_rust_io_buffer_source, |_, receiver, _, _, _| {
+    let source = state_of(receiver).source;
+    Ok(if source.is_null() { Value::NIL } else { Value::from_bits(source as u64) })
+});
 rust_method!(nat_rust_io_buffer_bit_count, buffer_bit_count);
 rust_method!(nat_rust_io_buffer_get_values, buffer_get_values);
 rust_method!(nat_rust_io_buffer_size, |_, receiver, _, _, _| Ok(Value::from_fixnum(state_of(receiver).size as i64)));
