@@ -2,6 +2,25 @@ class String
   alias replace initialize_copy
   alias slice []
 
+  def bit_get(index, lsb_first: true)
+    check_bit_order(lsb_first)
+    index = bit_index(index)
+    byte = getbyte(index / 8)
+    byte && byte[lsb_first ? index % 8 : 7 - index % 8]
+  end
+
+  private def check_bit_order(order)
+    unless true.equal?(order) || false.equal?(order)
+      raise ArgumentError, "expected true or false as lsb_first: #{order.inspect}"
+    end
+  end
+
+  private def bit_index(index)
+    index = Integer.try_convert(index) or raise TypeError, 'expected an Integer'
+    raise IndexError, 'bit index out of string' if index.negative?
+    index
+  end
+
   private def translate_hash(table, inplace)
     raise ArgumentError, "invalid byte sequence in #{encoding}" unless valid_encoding?
     replacements = {}
