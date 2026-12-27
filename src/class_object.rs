@@ -127,7 +127,6 @@ pub(crate) fn initialize_subclass(
 
 // Keep the tags in sync with src/class_object.cpp.
 enum ClassInitializationError {
-    AlreadyInitialized,
     NonClassSuperclass,
     ClassSuperclass,
     SingletonSuperclass,
@@ -160,13 +159,10 @@ fn class_data(class: Value) -> *const ClassData {
     nat_rust_class_data(class)
 }
 
-crate::rust_method::rust_method!(nat_rust_class_initialize_method, |env, class, args, _, block| {
+crate::rust_method::rust_method!(nat_rust_class_new, |env, class_class, args, _, block| {
     let superclass = if args.len() > 0 { args.get(0) } else { crate::top_level_constant(env, c"Object")? };
-    let class_class = crate::top_level_constant(env, c"Class")?;
-    if unsafe { (*class_data(class)).initialized } {
-        return class_initialization_error(env, superclass, ClassInitializationError::AlreadyInitialized);
-    }
     let superclass = validate_superclass(env, superclass, class_class)?;
+    let class = construct_class(class_class)?;
     initialize_subclass(class, superclass, &[], 0, None)?;
     notify_inherited(env, superclass, class)?;
     module_object::initialize(class, block)
@@ -205,7 +201,6 @@ fn uninitialized_class(env: crate::env::EnvRef) -> RubyResult<Value> {
 fn class_initialization_error(env: crate::env::EnvRef, superclass: Value, error: ClassInitializationError) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let outcome = match error {
-        ClassInitializationError::AlreadyInitialized => raise(env, c"TypeError", &[Part::Text(b"already initialized class")]),
         ClassInitializationError::NonClassSuperclass => {
             let parts = [
                 Part::Text(b"superclass must be an instance of Class (given an instance of "),

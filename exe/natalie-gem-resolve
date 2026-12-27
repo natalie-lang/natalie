@@ -99,7 +99,7 @@ def resolve_gem(operation, name, lock_count, *arguments)
     end
   by_name = stubs.group_by(&:name)
   specs = []
-  ruby_version = Gem::Version.new(RUBY_ENGINE == 'natalie' ? RUBY_VERSION : '4.0.0')
+  ruby_version = Gem::Version.new(RUBY_ENGINE == 'natalie' ? RUBY_VERSION : '4.1.0')
   until pending.empty?
     candidates = by_name.delete(pending.shift)
     next unless candidates

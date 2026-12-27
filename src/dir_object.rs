@@ -10,11 +10,6 @@ use crate::{
 use core::ffi::{c_char, c_int, c_long, c_void};
 
 #[cfg(target_os = "macos")]
-const NAME_OFFSET: usize = 21;
-#[cfg(not(target_os = "macos"))]
-const NAME_OFFSET: usize = 19;
-
-#[cfg(target_os = "macos")]
 type Mode = u16;
 #[cfg(not(target_os = "macos"))]
 type Mode = u32;
@@ -24,7 +19,7 @@ const PATH_LIMIT: usize = 4096;
 extern "C" {
     fn opendir(path: *const c_char) -> *mut c_void;
     fn closedir(directory: *mut c_void) -> c_int;
-    fn readdir(directory: *mut c_void) -> *const u8;
+    fn nat_dir_read(directory: *mut c_void, kind: *mut *const c_char) -> *const c_char;
     fn telldir(directory: *mut c_void) -> c_long;
     fn seekdir(directory: *mut c_void, position: c_long);
     fn rewinddir(directory: *mut c_void);
@@ -63,6 +58,7 @@ fn open_handle(env: crate::env::EnvRef, directory: Value) -> RubyResult<*mut c_v
 enum DirOperation {
     Open,
     Read,
+    Scan,
     Tell,
     Rewind,
     Seek,
@@ -103,15 +99,22 @@ fn operate(env: crate::env::EnvRef, receiver: Value, operation: DirOperation, fi
             }
             Ok(receiver)
         }
-        Read => {
+        Read | Scan => {
             let handle = open_handle(env, receiver)?;
-            let entry = unsafe { readdir(handle) };
+            let mut kind = core::ptr::null();
+            let output = if matches!(operation, Scan) { &raw mut kind } else { core::ptr::null_mut() };
+            let entry = unsafe { nat_dir_read(handle, output) };
             if entry.is_null() {
                 return Ok(Value::NIL);
             }
-            let name = entry.wrapping_add(NAME_OFFSET);
-            let name = unsafe { core::ffi::CStr::from_ptr(name.cast()) };
-            string_from_slice(name.to_bytes(), unsafe { (*dir_state(receiver)).encoding })
+            // The name is borrowed until the next read. Type names are static.
+            let name = unsafe { core::ffi::CStr::from_ptr(entry) };
+            let name = string_from_slice(name.to_bytes(), unsafe { (*dir_state(receiver)).encoding })?;
+            if kind.is_null() {
+                return Ok(name);
+            }
+            let kind = crate::value::intern_method_name(unsafe { core::ffi::CStr::from_ptr(kind) })?;
+            crate::array_object::array_pair(name, kind)
         }
         Tell => {
             let handle = open_handle(env, receiver)?;
@@ -186,6 +189,7 @@ pub(crate) fn path_argument(env: crate::env::EnvRef, value: Value) -> RubyResult
 }
 
 rust_call!(nat_rust_dir_open, |env, receiver, args| operate(env, receiver, DirOperation::Open, args.get(0), args.get(1)));
+rust_call!(nat_rust_dir_scan, |env, receiver, args| operate(env, receiver, DirOperation::Scan, args.get(0), args.get(1)));
 rust_call!(nat_rust_dir_read, |env, receiver, args| operate(env, receiver, DirOperation::Read, args.get(0), args.get(1)));
 rust_call!(nat_rust_dir_tell, |env, receiver, args| operate(env, receiver, DirOperation::Tell, args.get(0), args.get(1)));
 rust_call!(nat_rust_dir_rewind, |env, receiver, args| operate(env, receiver, DirOperation::Rewind, args.get(0), args.get(1)));

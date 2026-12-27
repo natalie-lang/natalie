@@ -1984,6 +1984,17 @@ integer_binary!(nat_rust_integer_xor, integer_bits, IntegerBits::Xor);
 integer_unary!(nat_rust_integer_complement, integer_bits, IntegerBits::Complement);
 integer_binary!(nat_rust_integer_left_shift, integer_bits, IntegerBits::Left);
 integer_binary!(nat_rust_integer_right_shift, integer_bits, IntegerBits::Right);
+crate::rust_method::rust_method!(nat_rust_integer_bit_count, |env, number, _, _, _| {
+    let bits = BitWords::new(&number);
+    if bits.extension() != 0 {
+        return integer_error(env, c"ArgumentError", c"bit_count is undefined for negative integers");
+    }
+    let count = match bits {
+        BitWords::Fixnum(n) => i64::from(n.count_ones()),
+        BitWords::Magnitude { words, .. } => words.iter().map(|word| i64::from(word.count_ones())).sum(),
+    };
+    Ok(Value::from_fixnum(count))
+});
 integer_unary!(nat_rust_integer_bit_length, integer_bits, IntegerBits::Length);
 integer_unary!(nat_rust_integer_size, integer_bits, IntegerBits::Size);
 integer_binary!(nat_rust_integer_allbits_p, integer_bits, IntegerBits::All);

@@ -311,6 +311,11 @@ pub(crate) fn run_block(
     refinements: Option<crate::object::Gc<crate::ArrayObject>>,
     payload: &mut u64,
 ) -> Status {
+    if passed_block.is_some() {
+        if let Err(exit) = crate::method::check_block_argument(env, nat_rust_block_descriptors(block)) {
+            return crate::write_value_outcome(Err(exit), payload);
+        }
+    }
     let captured = block_env(block);
     let scope = crate::env::env_lexical_scope(captured);
     let mut frame = crate::env::StackEnv::block_frame(Some(captured), Some(env), Some(block), scope);

@@ -51,6 +51,7 @@ struct Unpacker {
     source: *mut c_void,
     // A copy of the source's bytes; unpack doesn't change the source.
     data: alloc::vec::Vec<u8>,
+    start: usize,
     index: usize,
     single: bool,
     first: Option<Value>,
@@ -155,7 +156,7 @@ impl Unpacker {
 
     fn skip_short_count(&mut self, token: &PackToken, consumed: usize) {
         if token.count > 0 && (consumed as i64) < token.count as i64 {
-            self.index = self.index.wrapping_add((token.count as usize).wrapping_sub(consumed));
+            self.index = self.index.saturating_add((token.count as usize).wrapping_sub(consumed)).min(self.length());
         }
     }
 
@@ -445,6 +446,37 @@ impl Unpacker {
         Ok(())
     }
 
+    fn unpack_leb128(&mut self, token: &PackToken, signed: bool) -> RubyResult<()> {
+        let mut remaining = token.count.max(0) as usize;
+        if token.count < 0 {
+            remaining = 1;
+        }
+        while if token.star { !self.at_end() } else { remaining > 0 } {
+            remaining = remaining.saturating_sub(1);
+            let start = self.index;
+            let mut result = Value::NIL;
+            while !self.at_end() {
+                let byte = self.next_byte();
+                if byte & 0x80 == 0 {
+                    // Decode backwards, extending the sign of the final group.
+                    result = Value::from_fixnum(if signed && byte & 0x40 != 0 { -1 } else { 0 });
+                    for index in (start..self.index).rev() {
+                        result = combine(self, result, u64::from(self.byte_at(index) & 0x7f), 7)?;
+                    }
+                    break;
+                }
+            }
+            if token.star && result.is_nil() {
+                break;
+            }
+            self.append(result)?;
+            if self.single {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     fn unpack_ber(&mut self, token: &PackToken) -> RubyResult<()> {
         let consumed = self.take_bytes(token, |unpacker, mut byte| {
             let mut result = Value::from_fixnum(0);
@@ -566,6 +598,14 @@ impl Unpacker {
             b'u' => self.unpack_uuencoded(),
             b'V' => self.unpack_integers(token, 4, false, true),
             b'v' => self.unpack_integers(token, 2, false, true),
+            b'R' | b'r' => self.unpack_leb128(token, token.directive as u8 == b'r'),
+            b'^' => self.append(Value::from_fixnum(self.index as i64)),
+            b'x' | b'@' if token.native_size => {
+                let padding = token.padding(self.env, self.index, self.start)?;
+                let mut skip = *token;
+                skip.count = padding as i32;
+                self.move_forward(&skip)
+            }
             b'w' => self.unpack_ber(token),
             b'X' => self.move_back(token),
             b'x' => self.move_forward(token),
@@ -612,6 +652,7 @@ pub(crate) fn string_unpack(env: crate::env::EnvRef, source: Value, directives: 
             env,
             source,
             data: crate::string_object::string_to_vec(source),
+            start: offset,
             index: offset,
             single,
             first: None,

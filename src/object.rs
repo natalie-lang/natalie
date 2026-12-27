@@ -294,7 +294,6 @@ const VOID_P: c_int = 41;
 fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
     let construct: ConstructCell = match object_type {
         ARRAY => crate::array_object::construct_array,
-        CLASS => crate::class_object::construct_class,
         COMPLEX => crate::complex_object::construct_complex,
         DIR => crate::dir_object::construct_dir,
         ENCODING_CONVERTER => crate::encoding::converter::construct_converter,
@@ -336,6 +335,7 @@ fn copier_for(object_type: c_int) -> Option<CopyCell> {
         EXCEPTION => crate::exception_object::copy_exception,
         FLOAT => crate::float_object::copy_float,
         HASH => crate::hash_object::copy_hash,
+        IO_BUFFER => crate::io_buffer_object::copy_buffer,
         MATCH_DATA => crate::match_data_object::copy_match_data,
         MODULE => crate::module_object::copy_module,
         OBJECT => copy_object,
@@ -1235,7 +1235,7 @@ fn nat_rust_install_singleton(env: crate::env::EnvRef, receiver: Value, singleto
         nat_rust_freeze_singleton_if_needed(receiver, singleton);
     }
     let chilled = is_string(receiver) && crate::string_object::string_is_chilled(receiver.to_bits() as *const c_void);
-    let outcome = if chilled { crate::warn_chilled(env, receiver).map(|()| singleton) } else { Ok(singleton) };
+    let outcome = if chilled { crate::warn_chilled(env).map(|()| singleton) } else { Ok(singleton) };
     outcome
 }
 

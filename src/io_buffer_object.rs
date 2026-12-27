@@ -1,6 +1,4 @@
-// IO::Buffer, with its methods bound directly to Rust. src/io/buffer.rb
-// defines only the constants and error classes. The C++ IoBufferObject
-// stores the state below so the collector can trace its source.
+// IO::Buffer stores owned allocations, string-backed buffers and offset-based slices.
 
 use crate::array_object::ArrayObject;
 use crate::object::Gc;
@@ -32,13 +30,13 @@ const PAGE_SIZE_NAME: c_int = 29;
 #[cfg(not(target_os = "macos"))]
 const PAGE_SIZE_NAME: c_int = 30;
 
-// Keep this layout in sync with IoBufferState in io_buffer_object.hpp.
 #[repr(C)]
 pub(crate) struct BufferState {
     base: *mut u8,
     size: usize,
     flags: u32,
     source: *mut c_void,
+    offset: usize,
 }
 
 extern "C" {
@@ -93,29 +91,49 @@ fn release(state: &mut BufferState) {
     state.size = 0;
     state.flags = 0;
     state.source = core::ptr::null_mut();
+    state.offset = 0;
 }
 
-fn source_span(source: *mut c_void) -> Option<(*const u8, usize)> {
-    if crate::object::is_string(Value::from_bits(source as u64)) {
-        return Some((crate::string_object::string_bytes_address(source), crate::string_object::string_length_at(source)));
-    }
-    let parent = state_of(Value::from_bits(source as u64));
-    if parent.base.is_null() {
-        return None;
-    }
-    Some((parent.base, parent.size))
+// Slices retain their immediate parent. Resolve each offset against the
+// current allocation so a resize or free cannot leave a stale pointer.
+fn parent_buffer(state: &BufferState) -> Option<Value> {
+    let source = Value::from_bits(state.source as u64);
+    (!state.source.is_null() && !crate::object::is_string(source)).then_some(source)
 }
 
-fn is_valid(state: &BufferState) -> bool {
-    if state.source.is_null() {
-        return true;
+fn is_valid(state: &mut BufferState) -> bool {
+    let mut current: &BufferState = state;
+    let mut offset = 0usize;
+    while let Some(parent) = parent_buffer(current) {
+        let source = state_of(parent);
+        if current.offset > source.size || current.size > source.size.wrapping_sub(current.offset) {
+            return false;
+        }
+        offset = offset.wrapping_add(current.offset);
+        current = source;
     }
-    let Some((base, size)) = source_span(state.source) else {
-        return false;
+    let base = if current.source.is_null() {
+        current.base
+    } else {
+        let length = crate::string_object::string_length_at(current.source);
+        if current.offset > length || current.size > length.wrapping_sub(current.offset) {
+            return false;
+        }
+        crate::string_object::string_bytes_address(current.source).wrapping_add(current.offset) as *mut u8
     };
-    let start = base as usize;
-    let ours = state.base as usize;
-    ours >= start && ours.wrapping_add(state.size) <= start.wrapping_add(size)
+    state.base = base.wrapping_add(offset);
+    true
+}
+
+fn readonly(mut buffer: Value) -> bool {
+    loop {
+        let state = state_of(buffer);
+        if state.flags & READONLY != 0 || crate::object::value_is_frozen(buffer) {
+            return true;
+        }
+        let Some(parent) = parent_buffer(state) else { return false };
+        buffer = parent;
+    }
 }
 
 // Callers must not hold the reference across another `state_of` call for
@@ -247,9 +265,11 @@ fn default_flags(size: usize) -> u32 {
     }
 }
 
-fn new_buffer(env: crate::env::EnvRef, receiver: Value) -> RubyResult<Value> {
-    let class = send(env, receiver, c"class", &[])?;
-    send(env, class, c"allocate", &[])
+fn allocate_storage(env: crate::env::EnvRef, class: Value) -> RubyResult<Value> {
+    let buffer = buffer_class(env)?;
+    let storage = send(env, buffer, c"const_get", &[intern_method_name(c"Storage")?])?;
+    let klass = if class.to_bits() == buffer.to_bits() { storage } else { class };
+    construct_io_buffer(klass)
 }
 
 fn allocate_into(env: crate::env::EnvRef, buffer: Value, size: usize, flags: u32) -> RubyResult<()> {
@@ -269,7 +289,7 @@ fn assert_valid(env: crate::env::EnvRef, buffer: Value) -> RubyResult<()> {
 }
 
 fn assert_writable(env: crate::env::EnvRef, buffer: Value) -> RubyResult<()> {
-    if state_of(buffer).flags & READONLY != 0 {
+    if readonly(buffer) {
         return buffer_error(env, c"AccessError", c"Buffer is not writable!");
     }
     Ok(())
@@ -386,9 +406,10 @@ fn set_bytes(buffer: Value, offset: usize, bytes: &[u8]) {
 
 fn buffer_for(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     let string = string_argument(env, args.get(0))?;
-    let buffer = send(env, receiver, c"allocate", &[])?;
+    let buffer = allocate_storage(env, receiver)?;
     if block.is_null() {
-        let copy = send(env, send(env, string, c"dup", &[])?, c"freeze", &[])?;
+        let copy =
+            if crate::object::value_is_frozen(string) { string } else { send(env, send(env, string, c"dup", &[])?, c"freeze", &[])? };
         attach_string(buffer, copy, EXTERNAL | READONLY);
         return Ok(buffer);
     }
@@ -407,7 +428,7 @@ fn buffer_string(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: 
     let mut zeros = crate::byte_buffer::Bytes::new();
     zeros.extend_zeroed(size)?;
     let string = binary_string(&zeros)?;
-    let buffer = send(env, receiver, c"allocate", &[])?;
+    let buffer = allocate_storage(env, receiver)?;
     attach_string(buffer, string, EXTERNAL);
     let result = block.run(&[buffer]);
     release(state_of(buffer));
@@ -423,7 +444,15 @@ fn attach_string(buffer: Value, string: Value, flags: u32) {
     state.source = pointer;
 }
 
+fn check_mapping_flags(env: crate::env::EnvRef, flags: u32) -> RubyResult<()> {
+    if flags & SHARED != 0 && flags & PRIVATE != 0 {
+        return integer_error(env, c"ArgumentError", c"Flags can't include both IO::Buffer::SHARED and IO::Buffer::PRIVATE!");
+    }
+    Ok(())
+}
+
 fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    use crate::errors::{raise, Part};
     let io = args.get(0);
     let fd = file_descriptor(env, io)?;
     let class = crate::top_level_constant(env, c"IO")?;
@@ -440,7 +469,17 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
             return integer_error(env, c"ArgumentError", c"Size can't be zero!");
         }
         if size > file_size as usize {
-            return integer_error(env, c"ArgumentError", c"Size can't be larger than file size!");
+            return raise(
+                env,
+                c"ArgumentError",
+                &[
+                    Part::Text(b"Size ("),
+                    Part::Unsigned(size as u64),
+                    Part::Text(b") can't be larger than file size ("),
+                    Part::Integer(file_size),
+                    Part::Text(b")"),
+                ],
+            );
         }
     }
     let mut offset: i64 = 0;
@@ -448,7 +487,21 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
         let value = coerce_value(env, args.get(2), ValueConversion::Integer)?;
         offset = value.as_fixnum().unwrap_or(i64::MAX);
         if offset < 0 {
-            return integer_error(env, c"ArgumentError", c"Offset can't be negative!");
+            return raise(env, c"ArgumentError", &[Part::Text(b"Offset ("), Part::Integer(offset), Part::Text(b") can't be negative!")]);
+        }
+        let alignment = page_size() as i64;
+        if offset.checked_rem(alignment) != Some(0) {
+            return raise(
+                env,
+                c"ArgumentError",
+                &[
+                    Part::Text(b"Offset ("),
+                    Part::Integer(offset),
+                    Part::Text(b") must be a multiple of IO::Buffer::MAP_ALIGNMENT ("),
+                    Part::Integer(alignment),
+                    Part::Text(b")!"),
+                ],
+            );
         }
         if offset >= file_size {
             return integer_error(env, c"ArgumentError", c"Offset too large!");
@@ -457,10 +510,31 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
         if !size_given {
             size = remaining;
         } else if remaining < size {
-            return integer_error(env, c"ArgumentError", c"Offset too large!");
+            let maximum = file_size.wrapping_sub(size as i64);
+            let aligned = maximum.wrapping_sub(maximum.checked_rem(alignment).unwrap_or(0));
+            return raise(
+                env,
+                c"ArgumentError",
+                &[
+                    Part::Text(b"Offset ("),
+                    Part::Integer(offset),
+                    Part::Text(b") can't be larger than "),
+                    Part::Integer(aligned),
+                    Part::Text(b" for requested size ("),
+                    Part::Unsigned(size as u64),
+                    Part::Text(b")"),
+                ],
+            );
         }
     }
     let requested = if args.len() > 3 { flags_argument(env, args.get(3))? } else { 0 };
+    check_mapping_flags(env, requested)?;
+    if requested & INTERNAL != 0 {
+        return integer_error(env, c"ArgumentError", c"IO::Buffer::INTERNAL can't be used with IO::Buffer.map!");
+    }
+    if requested & EXTERNAL != 0 {
+        return integer_error(env, c"ArgumentError", c"IO::Buffer::EXTERNAL can't be used with IO::Buffer.map!");
+    }
     let mut flags = MAPPED | (requested & READONLY);
     flags |= if requested & PRIVATE != 0 { PRIVATE } else { EXTERNAL | SHARED };
     let prot = if flags & READONLY != 0 { PROT_READ } else { PROT_READ | PROT_WRITE };
@@ -469,7 +543,7 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
     if base as isize == -1 {
         return crate::errors::raise_last_errno(env);
     }
-    let buffer = send(env, receiver, c"allocate", &[])?;
+    let buffer = allocate_storage(env, receiver)?;
     let state = state_of(buffer);
     state.base = base.cast();
     state.size = size;
@@ -485,7 +559,23 @@ fn buffer_initialize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs,
         let name = intern_method_name(c"DEFAULT_SIZE")?;
         send(env, class, c"const_get", &[name])?.as_fixnum().unwrap_or(0) as usize
     };
-    let flags = if args.len() > 1 { flags_argument(env, args.get(1))? } else { default_flags(size) };
+    let mut flags = if args.len() > 1 { flags_argument(env, args.get(1))? } else { 0 };
+    if size > 0 {
+        check_mapping_flags(env, flags)?;
+        if flags & EXTERNAL != 0 {
+            return integer_error(env, c"ArgumentError", c"IO::Buffer::EXTERNAL can't be used with IO::Buffer.new!");
+        }
+        if flags & INTERNAL != 0 {
+            if flags & MAPPED != 0 {
+                return integer_error(env, c"ArgumentError", c"Flags can't include both IO::Buffer::INTERNAL and IO::Buffer::MAPPED!");
+            }
+            if flags & (SHARED | PRIVATE) != 0 {
+                return integer_error(env, c"ArgumentError", c"IO::Buffer::SHARED and IO::Buffer::PRIVATE require IO::Buffer::MAPPED!");
+            }
+        } else if flags & MAPPED == 0 {
+            flags |= if flags & (SHARED | PRIVATE) != 0 { MAPPED } else { default_flags(size) };
+        }
+    }
     allocate_into(env, receiver, size, flags)?;
     Ok(Value::NIL)
 }
@@ -495,6 +585,7 @@ fn flag(receiver: Value, bit: u32) -> RubyResult<Value> {
 }
 
 fn buffer_free(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    crate::assert_not_frozen(env, receiver)?;
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Buffer is locked!");
     }
@@ -503,10 +594,24 @@ fn buffer_free(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywo
 }
 
 fn buffer_resize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    crate::assert_not_frozen(env, receiver)?;
+    let new_size = size_argument(env, args.get(0))?;
+    if let Some(parent) = parent_buffer(state_of(receiver)) {
+        assert_valid(env, parent)?;
+        let offset = state_of(receiver).offset;
+        let available = state_of(parent).size;
+        if offset > available {
+            return buffer_error(env, c"InvalidatedError", c"Buffer has been invalidated!");
+        }
+        if new_size > available.wrapping_sub(offset) {
+            return integer_error(env, c"ArgumentError", c"Resized slice exceeds its source buffer!");
+        }
+        state_of(receiver).size = new_size;
+        return Ok(receiver);
+    }
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot resize locked buffer!");
     }
-    let new_size = size_argument(env, args.get(0))?;
     let state = state_of(receiver);
     if state.base.is_null() {
         if new_size != 0 {
@@ -539,20 +644,23 @@ fn buffer_resize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: 
     unsafe { free_backing(state.base, state.size, state.flags) };
     state.base = base;
     state.size = new_size;
-    state.flags = flags;
+    state.flags = flags | (state.flags & READONLY);
     Ok(receiver)
 }
 
 fn buffer_transfer(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    crate::assert_not_frozen(env, receiver)?;
     if state_of(receiver).flags & LOCKED != 0 {
         return buffer_error(env, c"LockedError", c"Cannot transfer ownership of locked buffer!");
     }
-    let target = new_buffer(env, receiver)?;
+    let target = construct_io_buffer(crate::object::real_class(receiver))?;
     let (source, destination) = (state_of(receiver), state_of(target));
     destination.base = source.base;
     destination.size = source.size;
     destination.flags = source.flags;
     destination.source = source.source;
+    destination.offset = source.offset;
+    source.offset = 0;
     source.base = core::ptr::null_mut();
     source.size = 0;
     source.flags = 0;
@@ -560,17 +668,57 @@ fn buffer_transfer(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: K
     Ok(target)
 }
 
+fn lock_owner(mut buffer: Value) -> Value {
+    while let Some(parent) = parent_buffer(state_of(buffer)) {
+        buffer = parent;
+    }
+    buffer
+}
+
 fn buffer_locked(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Keywords, block: crate::Block<'_>) -> RubyResult<Value> {
     if block.is_null() {
         return integer_error(env, c"LocalJumpError", c"no block given");
     }
-    if state_of(receiver).flags & LOCKED != 0 {
-        return buffer_error(env, c"LockedError", c"Buffer already locked!");
+    assert_valid(env, receiver)?;
+    let owner = lock_owner(receiver);
+    if state_of(owner).flags & LOCKED != 0 {
+        return block.run(&[receiver]);
     }
-    state_of(receiver).flags |= LOCKED;
+    state_of(owner).flags |= LOCKED;
     let result = block.run(&[receiver]);
-    state_of(receiver).flags &= !LOCKED;
+    state_of(owner).flags &= !LOCKED;
     result
+}
+
+fn buffer_advance(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    crate::assert_not_frozen(env, receiver)?;
+    let amount = non_negative(env, args.get(0), c"Amount can't be negative!")?;
+    assert_valid(env, receiver)?;
+    let state = state_of(receiver);
+    if state.source.is_null() {
+        return buffer_error(env, c"AccessError", c"Cannot advance an owning buffer!");
+    }
+    if amount > state.size {
+        return integer_error(env, c"ArgumentError", c"Advance amount exceeds buffer size!");
+    }
+    state.offset = state.offset.wrapping_add(amount);
+    state.size = state.size.wrapping_sub(amount);
+    Ok(receiver)
+}
+
+fn buffer_bit_count(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    let (offset, length) = span(env, receiver, args, 0)?;
+    assert_valid(env, receiver)?;
+    let state = state_of(receiver);
+    if offset > state.size || length > state.size.wrapping_sub(offset) {
+        return integer_error(env, c"ArgumentError", c"Specified offset+length exceeds source size!");
+    }
+    if length == 0 {
+        return Ok(Value::from_fixnum(0));
+    }
+    // The validated span is nonempty and no Ruby code runs while it is borrowed.
+    let bytes = unsafe { core::slice::from_raw_parts(state.base.wrapping_add(offset), length) };
+    Ok(Value::from_fixnum(bytes.iter().map(|byte| i64::from(byte.count_ones())).sum()))
 }
 
 fn buffer_slice(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
@@ -578,12 +726,12 @@ fn buffer_slice(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: K
     if offset.wrapping_add(length) > state_of(receiver).size {
         return integer_error(env, c"ArgumentError", c"Specified offset+length exceeds source size!");
     }
-    let target = new_buffer(env, receiver)?;
-    let (source, slice) = (state_of(receiver), state_of(target));
-    slice.base = if source.base.is_null() { source.base } else { source.base.wrapping_add(offset) };
+    let class = send(env, buffer_class(env)?, c"const_get", &[intern_method_name(c"Slice")?])?;
+    let target = construct_io_buffer(class)?;
+    let slice = state_of(target);
     slice.size = length;
-    slice.flags = source.flags & READONLY;
-    slice.source = if source.source.is_null() { receiver.to_bits() as *mut c_void } else { source.source };
+    slice.offset = offset;
+    slice.source = receiver.to_bits() as *mut c_void;
     Ok(target)
 }
 
@@ -635,6 +783,24 @@ fn get_value(env: crate::env::EnvRef, receiver: Value, name: Value, offset: Valu
     }
     let bytes = get_string(env, receiver, offset, width, nat_rust_binary_encoding())?;
     send(env, bytes, c"unpack1", &[text(directive)?])
+}
+
+fn buffer_get_values(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    let Some(types) = Gc::<ArrayObject>::from_value(args.get(0)) else { return wrong_type(env, args.get(0), c"Array") };
+    let mut offset = offset_argument(env, args.get(1))?;
+    let (values, result) = Gc::<ArrayObject>::create(types.len())?;
+    for index in 0..types.len() {
+        let Some(name) = types.get(index) else { break };
+        let (directive, width) = data_type(env, name)?;
+        if offset.saturating_add(width) > state_of(receiver).size {
+            return type_extends_beyond(env, offset, state_of(receiver).size);
+        }
+        let bytes = get_string(env, receiver, offset, width, nat_rust_binary_encoding())?;
+        let value = send(env, bytes, c"unpack1", &[text(directive)?])?;
+        values.push(value);
+        offset = offset.wrapping_add(width);
+    }
+    Ok(result)
 }
 
 fn buffer_get_value(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
@@ -778,6 +944,13 @@ fn combine_into(env: crate::env::EnvRef, receiver: Value, mask: Option<Value>, k
             if state_of(mask).size == 0 {
                 return buffer_error(env, c"MaskError", c"Zero-length mask given!");
             }
+            if in_place && state_of(receiver).size > 0 {
+                let start = state_of(receiver).base as usize;
+                let other = state_of(mask).base as usize;
+                if start < other.saturating_add(state_of(mask).size) && other < start.saturating_add(state_of(receiver).size) {
+                    return buffer_error(env, c"MaskError", c"Mask overlaps source buffer!");
+                }
+            }
             Some(mask)
         }
         None => None,
@@ -786,7 +959,7 @@ fn combine_into(env: crate::env::EnvRef, receiver: Value, mask: Option<Value>, k
     let target = if in_place {
         receiver
     } else {
-        let target = new_buffer(env, receiver)?;
+        let target = allocate_storage(env, buffer_class(env)?)?;
         if size == 0 {
             return Ok(target);
         }
@@ -819,17 +992,27 @@ rust_method!(nat_rust_io_buffer_for, buffer_for);
 rust_method!(nat_rust_io_buffer_string, buffer_string);
 rust_method!(nat_rust_io_buffer_map, buffer_map);
 rust_method!(nat_rust_io_buffer_initialize, buffer_initialize);
+rust_method!(nat_rust_io_buffer_source, |_, receiver, _, _, _| {
+    let source = state_of(receiver).source;
+    Ok(if source.is_null() { Value::NIL } else { Value::from_bits(source as u64) })
+});
+rust_method!(nat_rust_io_buffer_advance, buffer_advance);
+rust_method!(nat_rust_io_buffer_bit_count, buffer_bit_count);
+rust_method!(nat_rust_io_buffer_get_values, buffer_get_values);
 rust_method!(nat_rust_io_buffer_size, |_, receiver, _, _, _| Ok(Value::from_fixnum(state_of(receiver).size as i64)));
-rust_method!(nat_rust_io_buffer_null, |_, receiver, _, _, _| Ok(Value::from_bool(state_of(receiver).base.is_null())));
+rust_method!(nat_rust_io_buffer_null, |_, receiver, _, _, _| {
+    let state = state_of(receiver);
+    Ok(Value::from_bool(!is_valid(state) || state.base.is_null()))
+});
 rust_method!(nat_rust_io_buffer_empty, |_, receiver, _, _, _| Ok(Value::from_bool(state_of(receiver).size == 0)));
 rust_method!(nat_rust_io_buffer_valid, |_, receiver, _, _, _| Ok(Value::from_bool(is_valid(state_of(receiver)))));
 rust_method!(nat_rust_io_buffer_external, |_, receiver, _, _, _| flag(receiver, EXTERNAL));
 rust_method!(nat_rust_io_buffer_internal, |_, receiver, _, _, _| flag(receiver, INTERNAL));
 rust_method!(nat_rust_io_buffer_mapped, |_, receiver, _, _, _| flag(receiver, MAPPED));
 rust_method!(nat_rust_io_buffer_shared, |_, receiver, _, _, _| flag(receiver, SHARED));
-rust_method!(nat_rust_io_buffer_locked_p, |_, receiver, _, _, _| flag(receiver, LOCKED));
+rust_method!(nat_rust_io_buffer_locked_p, |_, receiver, _, _, _| flag(lock_owner(receiver), LOCKED));
 rust_method!(nat_rust_io_buffer_private, |_, receiver, _, _, _| flag(receiver, PRIVATE));
-rust_method!(nat_rust_io_buffer_readonly, |_, receiver, _, _, _| flag(receiver, READONLY));
+rust_method!(nat_rust_io_buffer_readonly, |_, receiver, _, _, _| Ok(Value::from_bool(readonly(receiver))));
 rust_method!(nat_rust_io_buffer_free, buffer_free);
 rust_method!(nat_rust_io_buffer_resize, buffer_resize);
 rust_method!(nat_rust_io_buffer_transfer, buffer_transfer);
@@ -874,6 +1057,25 @@ const BUFFER_SIZE: usize = core::mem::size_of::<BufferObject>();
 fn io_buffer_state(buffer: Value) -> *mut BufferState {
     let Some(object) = crate::object::Gc::<BufferObject>::from_value_of_types(buffer, &[crate::object::IO_BUFFER]) else { crate::abort() };
     unsafe { core::ptr::addr_of_mut!((*object.as_ptr()).state) as *mut BufferState }
+}
+
+pub(crate) fn copy_buffer(env: crate::env::EnvRef, source: Value) -> RubyResult<Value> {
+    let copy = construct_io_buffer(crate::object::real_class(source))?;
+    assert_valid(env, source)?;
+    if parent_buffer(state_of(source)).is_some() {
+        let original = state_of(source);
+        let slice = state_of(copy);
+        slice.source = original.source;
+        slice.offset = original.offset;
+        slice.size = original.size;
+        return Ok(copy);
+    }
+    let size = state_of(source).size;
+    allocate_into(env, copy, size, default_flags(size))?;
+    if size > 0 {
+        unsafe { memcpy(state_of(copy).base.cast(), state_of(source).base.cast(), size) };
+    }
+    Ok(copy)
 }
 
 /// IO::Buffer.allocate. The state starts zeroed: no memory and no source.

@@ -366,16 +366,13 @@ pub(crate) unsafe fn nat_rust_visit_symbols(visitor: *mut c_void) {
     })
 }
 
-// Keep this in sync with SymbolString in symbol_object.cpp.
 #[repr(u8)]
 enum SymbolString {
-    Chilled,
     Frozen,
     QuoteSource,
 }
 
-// A String of the name: chilled for Symbol#to_s, frozen for #name, or
-// UTF-8 for quoting the source.
+// Use the original encoding for the cached name and UTF-8 for quoting the source.
 fn create_string(symbol: *const c_void, kind: SymbolString) -> RubyResult<Value> {
     let data = unsafe { &*symbol_data(symbol) };
     let encoding = if matches!(kind, SymbolString::QuoteSource) || data.encoding.is_null() {
@@ -385,20 +382,14 @@ fn create_string(symbol: *const c_void, kind: SymbolString) -> RubyResult<Value>
     };
     let string = crate::string_object::string_from_slice(data.name, encoding)?;
     match kind {
-        SymbolString::Chilled => crate::string_object::set_chilled_by_symbol(string),
         SymbolString::Frozen => crate::object::nat_rust_freeze_value(string),
         SymbolString::QuoteSource => {}
     }
     Ok(string)
 }
 
-/// Symbol#to_s: a chilled String of the name.
 pub(crate) fn symbol_to_s(symbol: Value) -> RubyResult<Value> {
-    create_string(symbol.to_bits() as *const c_void, SymbolString::Chilled)
-}
-
-fn nat_rust_symbol_to_s(symbol: *const c_void) -> RubyResult<Value> {
-    create_string(symbol, SymbolString::Chilled)
+    symbol_name(symbol_pointer(symbol))
 }
 
 /// # Safety
@@ -593,11 +584,11 @@ crate::rust_method::rust_method!(nat_rust_symbol_encoding, |env, symbol, _, _, _
 crate::rust_method::rust_method!(nat_rust_symbol_inspect_method, |env, symbol, _, _, _| {
     nat_rust_symbol_inspect(env, symbol_pointer(symbol))
 });
-crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _| { nat_rust_symbol_to_s(symbol_pointer(symbol)) });
+crate::rust_method::rust_method!(nat_rust_symbol_to_s_method, |_, symbol, _, _, _| { symbol_name(symbol_pointer(symbol)) });
 crate::rust_method::rust_method!(nat_rust_symbol_to_sym, |_, symbol, _, _, _| Ok(symbol));
 crate::rust_method::rust_method!(nat_rust_symbol_to_proc_method, |env, symbol, _, _, _| { nat_rust_symbol_to_proc(env, symbol) });
 crate::rust_method::rust_method!(nat_rust_symbol_start_with_p, |env, symbol, args, _, _| {
-    let string = nat_rust_symbol_to_s(symbol_pointer(symbol))?;
+    let string = symbol_to_s(symbol)?;
     // The caller's frame receives $~ when a Regexp prefix matches.
     let caller = crate::env::caller_or_self(env);
     crate::string_object::nat_rust_has_string_affix(env, caller, string.to_bits() as *mut c_void, args, args.len(), false)

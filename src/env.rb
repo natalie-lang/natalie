@@ -83,6 +83,10 @@ class << ENV
     raise KeyError.new("key not found: #{name.inspect}", receiver: self, key: name)
   end
 
+  def fetch_values(*names, &block)
+    names.map { |name| fetch(rust_call!('nat_rust_env_name', name), &block) }
+  end
+
   def has_value?(value)
     return nil unless value.respond_to?(:to_str)
     to_hash.value?(value.to_str)

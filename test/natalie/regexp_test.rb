@@ -135,7 +135,13 @@ describe 'regexp' do
       union = Regexp.union('', 'a', '')
       union.source.should == '|a|'
       union.match?('').should == true
-      Regexp.union.frozen?.should == false
+      ruby_version_is ''...'4.1' do
+        Regexp.union.frozen?.should == false
+      end
+      ruby_version_is '4.1' do
+        Regexp.union.should.frozen?
+        union.should.frozen?
+      end
     end
 
     it 'uses implicit array conversion and falls back to strings after a nil regexp conversion' do
@@ -193,7 +199,7 @@ describe 'regexp' do
     end
 
     it 'uses character offsets for =~ and matches the last line directly for ~' do
-      regexp = Regexp.new('x')
+      regexp = Class.new(Regexp).new('x')
       index = regexp =~ 'éx'
       index.should == 1
       def regexp.=~(_input) = :override
@@ -327,7 +333,13 @@ describe 'regexp' do
         regexp.send(:initialize, 'x')
         'y'
       end
-      -> { regexp.send(:initialize, argument) }.should raise_error(TypeError, 'already initialized regexp')
+      initialize_regexp = -> { regexp.send(:initialize, argument) }
+      ruby_version_is ''...'4.1' do
+        initialize_regexp.should raise_error(TypeError, 'already initialized regexp')
+      end
+      ruby_version_is '4.1' do
+        initialize_regexp.should raise_error(FrozenError)
+      end
       regexp.source.should == 'x'
     end
   end

@@ -3387,3 +3387,15 @@ describe 'array' do
     end
   end
 end
+
+describe 'Array search offsets' do
+  it 'keeps the offset when the search is deferred' do
+    array = [1, 2, 3, 1, 2, 3]
+    array.index.each { |item| item == 1 }.should == 0
+    ruby_version_is '4.1' do
+      array.index(offset: 2).each { |item| item == 1 }.should == 3
+      array.rindex(offset: -3).each { |item| item == 2 }.should == 1
+      -> { array.index(1, offset: nil) }.should raise_error(TypeError)
+    end
+  end
+end

@@ -31,7 +31,7 @@ box2.pack_start(title, false, false, 0)
 
 body = Gtk3::Label.new(<<-END)
 Compiled Ruby Implementation
-targeting Ruby 4.0 (WIP)
+targeting Ruby 4.1 (WIP)
 
 Copyright © 2019-2026, Tim Morgan and contributors
 

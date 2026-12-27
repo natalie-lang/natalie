@@ -48,7 +48,7 @@ end
 module Natalie
   class Parser
     # Match Natalie's Ruby syntax regardless of the host Ruby version.
-    SYNTAX_VERSION = '4.0'.freeze
+    SYNTAX_VERSION = '4.1'.freeze
 
     class ParseError < StandardError
     end

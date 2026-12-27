@@ -279,6 +279,7 @@ const KEYWORD: u8 = 5;
 const KEYWORD_REST: u8 = 6;
 const NO_KEYWORDS: u8 = 7;
 const BLOCK: u8 = 8;
+const NO_BLOCK: u8 = 9;
 
 impl ParamDescriptor {
     fn name(&self) -> Option<&CStr> {
@@ -383,6 +384,15 @@ pub(crate) fn resolve_super(lookup: &mut SuperLookup, current: MethodRef) -> Rub
     if !anchor_found && original != current {
         found = lookup_super(&lock, lookup, original, second, &mut anchor_found)?;
     }
+    // A module method bound to an unrelated object sits immediately before
+    // its receiver's normal lookup chain, without an entry in that chain.
+    if !anchor_found && crate::object::type_of(owner.value()) == crate::object::MODULE {
+        let start = crate::module_object::ModuleRef::expect_ptr(lookup.class);
+        if !crate::module_object::ancestors_include(Some(start), owner) {
+            let name = crate::symbol_object::SymbolRef::expect_ptr(lookup.name);
+            found = crate::module_object::lookup_method(&lock, start, name, None, &mut false).and_then(|entry| entry.method);
+        }
+    }
     if let Some(found) = found {
         crate::thread_object::with_dispatch_cache(|cache| {
             cache.prepare(&lock, global.method_cache_version());
@@ -433,6 +443,7 @@ pub(crate) unsafe fn nat_rust_method_parameters(
             KEYWORD_REST => c"keyrest",
             NO_KEYWORDS => c"nokey",
             BLOCK => c"block",
+            NO_BLOCK => c"noblock",
             _ => continue,
         };
         push_parameter(array, kind, descriptor.name())?;
@@ -821,6 +832,13 @@ pub(crate) fn missing_checked_entry() -> ! {
     crate::abort()
 }
 
+pub(crate) fn check_block_argument(env: crate::env::EnvRef, parameters: *const ParamDescriptor) -> RubyResult<()> {
+    if !parameters.is_null() && unsafe { descriptors(parameters) }.any(|parameter| parameter.kind == NO_BLOCK) {
+        return crate::integer_methods::integer_error(env, c"ArgumentError", c"no block accepted");
+    }
+    Ok(())
+}
+
 /// Run the method in a fresh frame and pass its checked status and
 /// payload directly to the caller, including nonlocal Ruby exits.
 pub(crate) fn nat_rust_invoke_bound_method(
@@ -833,6 +851,11 @@ pub(crate) fn nat_rust_invoke_bound_method(
 ) -> Status {
     let data = unsafe { &*method_data(method) };
     let references = &data.references;
+    if block.is_some() {
+        if let Err(exit) = check_block_argument(env, data.parameters.cast()) {
+            return crate::write_value_outcome(Err(exit), payload);
+        }
+    }
     let mut marked_frame = None;
     if let Some(hash) = incoming.cursor.keyword_hash() {
         let root = nat_rust_root_method(method);
@@ -857,9 +880,9 @@ pub(crate) fn nat_rust_invoke_bound_method(
     }
     let args = active.as_ptr().cast_mut();
     let (file, line) = crate::env::env_file_line(env);
-    let mut frame = crate::env::StackEnv::method_frame(references.env, Some(env), method, references.scope, block, file, line);
-    crate::env::set_refinements(frame.as_env(), references.refinements);
     let receiver = references.bound_self.unwrap_or(receiver);
+    let mut frame = crate::env::StackEnv::method_frame(references.env, Some(env), method, receiver, references.scope, block, file, line);
+    crate::env::set_refinements(frame.as_env(), references.refinements);
     let calling_block = block.filter(|&block| crate::block::block_calling_env(block).is_none());
     if let Some(block) = calling_block {
         crate::block::set_block_calling_env(block, Some(env));

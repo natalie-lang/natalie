@@ -2590,3 +2590,14 @@ describe 'String#unpack' do
     [2**70].pack('w').unpack1('w').should == 2**70
   end
 end
+
+describe 'String#crypt deprecation' do
+  it 'warns when deprecation warnings are enabled' do
+    ruby_version_is ''...'4.1' do
+      -> { 'abc'.crypt('ab') }.should_not complain
+    end
+    ruby_version_is '4.1' do
+      -> { 'abc'.crypt('ab') }.should complain(/String#crypt is deprecated/)
+    end
+  end
+end

@@ -31,9 +31,11 @@ pub(crate) struct EnvReferences {
     has_catch: bool,
     return_target: ReturnTarget,
     compiled: Option<(crate::method::CheckedMethodFn, i64)>,
+    // A block may run with a different self while retaining its method's super lookup.
+    method_receiver: Value,
 }
 
-const _: () = assert!(core::mem::size_of::<EnvReferences>() == 152);
+const _: () = assert!(core::mem::size_of::<EnvReferences>() == 160);
 const _: () = assert!(core::mem::align_of::<EnvReferences>() == 8);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, last_match) == 80);
 const _: () = assert!(core::mem::offset_of!(EnvReferences, has_match) == 112);
@@ -229,6 +231,7 @@ impl EnvReferences {
             has_catch: false,
             return_target: ReturnTarget::NONE,
             compiled: None,
+            method_receiver: Value::NIL,
         }
     }
 }
@@ -337,6 +340,12 @@ pub(crate) fn current_method_environment(mut current: Option<EnvRef>) -> Option<
         current = references.outer;
     }
     None
+}
+
+pub(crate) fn current_method_and_receiver(env: EnvRef) -> Option<(crate::method::MethodRef, Value)> {
+    let frame = current_method_environment(Some(env))?;
+    let references = unsafe { &*nat_rust_env_references(frame) };
+    Some((references.method?, references.method_receiver))
 }
 
 pub(crate) fn nat_rust_env_current_method(current: Option<EnvRef>) -> Option<crate::method::MethodRef> {
@@ -631,6 +640,7 @@ pub(crate) unsafe fn nat_rust_trace_env_references(references: *const EnvReferen
         unsafe { nat_rust_visit_cell(visitor, child) };
         children = rest;
     }
+    unsafe { nat_rust_visit_value(visitor, references.method_receiver) };
     if references.has_match {
         unsafe { nat_rust_visit_value(visitor, references.last_match) };
     }
@@ -664,15 +674,15 @@ pub(crate) struct StackEnv {
     code_location_transparent: bool,
 }
 
-const _: () = assert!(core::mem::size_of::<StackEnv>() == 184);
+const _: () = assert!(core::mem::size_of::<StackEnv>() == 192);
 
 // SendInstruction loads this nullable pointer directly in the integer fast path.
 const _: () = assert!(core::mem::offset_of!(StackEnv, references.refinements) == 56);
 const _: () = assert!(core::mem::offset_of!(EnvCell, data.references.refinements) == 56);
 const _: () = assert!(core::mem::offset_of!(StackEnv, references) == 8);
-const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 160);
-const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 168);
-const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 176);
+const _: () = assert!(core::mem::offset_of!(StackEnv, file) == 168);
+const _: () = assert!(core::mem::offset_of!(StackEnv, line) == 176);
+const _: () = assert!(core::mem::offset_of!(StackEnv, code_location_transparent) == 184);
 
 // CellKind::Env in gc/cell.hpp.
 const ENV_CELL_KIND: u8 = 4;
@@ -732,6 +742,7 @@ impl StackEnv {
         outer: Option<EnvRef>,
         caller: Option<EnvRef>,
         method: crate::method::MethodRef,
+        receiver: Value,
         scope: Option<crate::lexical_scope::ScopeRef>,
         block: Option<crate::block::BlockRef>,
         file: *const core::ffi::c_char,
@@ -740,6 +751,7 @@ impl StackEnv {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
         references.method = Some(method);
+        references.method_receiver = receiver;
         references.lexical_scope = scope;
         references.block = block;
         StackEnv { kind: ENV_CELL_KIND, stack_marked: false, references, file, line, code_location_transparent: false }
@@ -890,6 +902,7 @@ pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
         vars: AtomicPtr::new(source.vars.load(Ordering::Acquire)),
         block: source.block,
         method: source.method,
+        method_receiver: source.method_receiver,
         refinements: source.refinements,
         lexical_scope: source.lexical_scope,
         module: source.module,

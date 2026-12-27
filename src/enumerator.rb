@@ -310,6 +310,15 @@ class Enumerator
       end
     end
 
+    def tap_each(&block)
+      raise ArgumentError, 'tried to call lazy tap_each without a block' unless block
+
+      Lazy.new(self) do |yielder, *values|
+        block.call(values.size <= 1 ? values.first : values)
+        yielder.yield(*values)
+      end
+    end
+
     def select(&block)
       raise ArgumentError, 'tried to call lazy select without a block' unless block_given?
 

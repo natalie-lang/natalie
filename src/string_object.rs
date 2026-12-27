@@ -5047,6 +5047,13 @@ fn translate_method(
     squeeze: bool,
     inplace: bool,
 ) -> RubyResult<Value> {
+    if args.len() == 1 {
+        if inplace {
+            crate::assert_not_frozen(env, string)?;
+        }
+        let table = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Hash)?;
+        return crate::send_with_arguments(env, string, c"translate_hash", &[table, Value::from_bool(inplace)]);
+    }
     nat_rust_translate_string(env, string_pointer(string), args.get(0), args.get(1), squeeze, inplace)
 }
 
@@ -5312,24 +5319,11 @@ fn unpack_method(env: crate::env::EnvRef, string: Value, format: Value, offset: 
     let mut start = 0usize;
     if let Some(offset) = offset {
         let offset = crate::value::coerce_value(env, offset, crate::value::ValueConversion::Integer)?;
-        let negative = crate::send_with_arguments(env, offset, c"negative?", &[])?.is_truthy();
-        if negative {
-            return crate::integer_methods::integer_error(env, c"ArgumentError", c"offset can't be negative");
-        }
-        let beyond = crate::send_with_arguments(env, offset, c">", &[Value::from_fixnum(size as i64)])?.is_truthy();
-        if beyond {
+        let position = offset.as_fixnum().and_then(|n| if n < 0 { size.checked_add_signed(n as isize) } else { Some(n as usize) });
+        let Some(position) = position.filter(|&n| n <= size) else {
             return crate::integer_methods::integer_error(env, c"ArgumentError", c"offset outside of string");
-        }
-        start = offset.as_fixnum().unwrap_or(0) as usize;
-        if start == size {
-            if single {
-                return Ok(Value::NIL);
-            }
-            let (handle, result) = Gc::<ArrayObject>::create(1)?;
-            let _lock = crate::gc::GcLock::new();
-            handle.push(Value::NIL);
-            return Ok(result);
-        }
+        };
+        start = position;
     }
     crate::string_unpacker::string_unpack(env, string, directives, start, single)
 }
@@ -5423,6 +5417,10 @@ crate::rust_method::rust_method!(nat_rust_string_setbyte_method, |env, s, args, 
     Ok(value)
 });
 crate::rust_method::rust_method!(nat_rust_string_crypt, |env, s, args, _, _| {
+    crate::errors::deprecation_warn(
+        env,
+        &[crate::errors::Part::Text(b"String#crypt is deprecated and will be removed in Ruby 4.2; use the string-crypt gem instead")],
+    )?;
     let mut text = string_to_vec(string_pointer(s));
     if text.contains(&0) {
         return crate::integer_methods::integer_error(env, c"ArgumentError", c"string contains null byte");
@@ -5768,11 +5766,6 @@ pub(crate) unsafe fn trace_payload(object: *const c_void, visitor: *mut c_void) 
     unsafe { crate::nat_rust_visit_value(visitor, Value::from_bits(data.associated.load(core::sync::atomic::Ordering::Relaxed) as u64)) };
 }
 
-// Marks a String from Symbol#to_s, which warns before its first mutation.
-pub(crate) fn chilled_by_symbol(string: Value) -> bool {
-    Gc::<StringObject>::from_value(string).is_some_and(|string| string.chilled() == 2)
-}
-
 pub(crate) fn copy_chilled(source: Value, copy: Value) {
     let (Some(source), Some(copy)) = (Gc::<StringObject>::from_value(source), Gc::<StringObject>::from_value(copy)) else { return };
     if source.chilled() != 0 {
@@ -5783,12 +5776,6 @@ pub(crate) fn copy_chilled(source: Value, copy: Value) {
 pub(crate) fn unset_chilled(string: Value) {
     if let Some(string) = Gc::<StringObject>::from_value(string) {
         string.set_chilled(0);
-    }
-}
-
-pub(crate) fn set_chilled_by_symbol(string: Value) {
-    if let Some(string) = Gc::<StringObject>::from_value(string) {
-        string.set_chilled(2);
     }
 }
 

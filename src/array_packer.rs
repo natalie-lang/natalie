@@ -127,6 +127,22 @@ fn next_token(directives: &mut Directives<'_>) -> Option<PackToken> {
     if apply_endianness(&mut token, modifier) {
         modifier = directives.next();
     }
+    if modifier == b'!' as i8 && matches!(directive as u8, b'x' | b'@') {
+        token.native_size = true;
+        modifier = directives.next();
+        if !(modifier as u8).is_ascii_digit() {
+            token.count = match modifier as u8 {
+                b'c' | b'C' => 1,
+                b's' | b'S' | b'n' | b'v' => 2,
+                b'i' | b'I' | b'l' | b'L' | b'f' | b'F' | b'N' | b'V' | b'e' | b'g' => 4,
+                b'q' | b'Q' | b'd' | b'D' | b'E' | b'G' => 8,
+                b'j' | b'J' => POINTER_SIZE as i32,
+                _ => -1,
+            };
+            directives.next();
+            return Some(token);
+        }
+    }
     if modifier == b'_' as i8 || modifier == b'!' as i8 {
         apply_modifier(&mut token, modifier);
         token.native_size = true;
@@ -148,6 +164,19 @@ fn next_token(directives: &mut Directives<'_>) -> Option<PackToken> {
         token.star = true;
     }
     Some(token)
+}
+
+impl PackToken {
+    pub(crate) fn padding(&self, env: crate::env::EnvRef, position: usize, start: usize) -> RubyResult<usize> {
+        if self.count <= 0 {
+            let message = if self.count == 0 { c"invalid alignment" } else { c"missing alignment" };
+            return crate::integer_methods::integer_error(env, c"ArgumentError", message);
+        }
+        let offset = if self.directive as u8 == b'x' { position.wrapping_sub(start) } else { position };
+        let alignment = self.count as usize;
+        let rest = offset.checked_rem(alignment).unwrap_or(0);
+        Ok(if rest == 0 { 0 } else { alignment.wrapping_sub(rest) })
+    }
 }
 
 /// ArgumentError for a directive pack or unpack doesn't know, quoting
@@ -579,6 +608,7 @@ struct Packer {
     env: crate::env::EnvRef,
     source: Value,
     index: usize,
+    start: usize,
     output: Bytes,
     encoding: PackEncoding,
     associates: Value,
@@ -707,6 +737,23 @@ impl Packer {
                         }
                     }
                 }
+                b'r' | b'R' => {
+                    let signed = directive == b'r';
+                    if !signed && is_negative(integer) {
+                        return crate::integer_methods::integer_error(packer.env, c"ArgumentError", c"can't compress negative numbers");
+                    }
+                    let mut value = integer;
+                    loop {
+                        let byte = (low_bits(value) & 0x7f) as u8;
+                        value = crate::send_operation(packer.env, value, c">>", Value::from_fixnum(7))?;
+                        let extension = if signed && byte & 0x40 != 0 { -1 } else { 0 };
+                        if value.as_fixnum() == Some(extension) {
+                            packer.output.push(byte)?;
+                            break;
+                        }
+                        packer.output.push(byte | 0x80)?;
+                    }
+                }
                 b'w' => {
                     if is_negative(integer) {
                         packer.error(PackError::NegativeCompression, integer, 0)?;
@@ -756,13 +803,12 @@ impl Packer {
         let count = if token.count < 0 { 1 } else { token.count as usize };
         match if token.unknown { 0 } else { token.directive as u8 } {
             b'A' | b'a' | b'B' | b'b' | b'H' | b'h' | b'M' | b'm' | b'P' | b'p' | b'u' | b'Z' => self.pack_string(token),
-            b'C' | b'c' | b'I' | b'i' | b'J' | b'j' | b'L' | b'l' | b'N' | b'n' | b'Q' | b'q' | b'S' | b's' | b'U' | b'V' | b'v' | b'w' => {
-                self.pack_integers(token)
-            }
+            b'C' | b'c' | b'I' | b'i' | b'J' | b'j' | b'L' | b'l' | b'N' | b'n' | b'Q' | b'q' | b'S' | b's' | b'U' | b'V' | b'v' | b'w'
+            | b'r' | b'R' => self.pack_integers(token),
             b'D' | b'd' | b'E' | b'e' | b'F' | b'f' | b'G' | b'g' => self.pack_floats(token),
-            b'x' => {
+            b'x' | b'@' if token.native_size || token.directive as u8 == b'x' => {
                 if !token.star {
-                    let mut remaining = count;
+                    let mut remaining = if token.native_size { token.padding(self.env, self.output.len(), self.start)? } else { count };
                     while remaining > 0 {
                         self.output.push(0)?;
                         remaining = remaining.wrapping_sub(1);
@@ -794,10 +840,12 @@ impl Packer {
 fn array_pack(env: crate::env::EnvRef, source: Value, directives: Value, result: Value) -> RubyResult<Value> {
     let buffer = result.to_bits() as *mut c_void;
     let outcome = (|| {
-        let mut packer = Packer { env, source, index: 0, output: Bytes::new(), encoding: PackEncoding::Unchanged, associates: Value::NIL };
+        let mut packer =
+            Packer { env, source, index: 0, start: 0, output: Bytes::new(), encoding: PackEncoding::Unchanged, associates: Value::NIL };
         let existing_copy = crate::string_object::string_to_vec(buffer);
         let (existing, existing_length) = (&existing_copy[..], existing_copy.len());
         let mut offset = 0;
+        packer.start = existing_length;
         while offset < existing_length {
             packer.output.push(existing[offset])?;
             offset = offset.wrapping_add(1);

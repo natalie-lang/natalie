@@ -1,4 +1,41 @@
 class Range
+  def clamp(
+    min,
+    max = (
+      single = true
+      nil
+    )
+  )
+    exclusive = false
+    if single
+      unless min.respond_to?(:begin) && min.respond_to?(:end) && min.respond_to?(:exclude_end?)
+        raise TypeError, "wrong argument type #{min.class} (expected Range)"
+      end
+      min, max, exclusive = min.begin, min.end, min.exclude_end?
+    end
+
+    unless min.nil? || max.nil?
+      order = min <=> max
+      raise ArgumentError, 'min argument must be smaller than max argument' if order.nil? || order > 0
+    end
+
+    first = self.begin
+    last = self.end
+    below = !min.nil? && (first.nil? || first < min)
+    above = !max.nil? && !first.nil? && first > max
+    first = min if below
+    first = max if above
+
+    # Clamping both endpoints to the same side produces an empty range.
+    if !min.nil? && !last.nil? && last < min
+      Range.new(first, min, below || exclude_end?)
+    elsif !max.nil? && (last.nil? || last > max)
+      Range.new(first, max, above || exclusive)
+    else
+      Range.new(first, last, exclude_end? || (exclusive && !max.nil? && last == max))
+    end
+  end
+
   def count(*args, &block)
     if args.empty? && block.nil?
       return Float::INFINITY if self.begin.nil?
@@ -169,7 +206,7 @@ class Range
     self
   end
 
-  def to_set(...)
+  def to_set
     raise RangeError, 'cannot convert endless range to a set' if self.end.nil?
     super
   end

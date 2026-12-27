@@ -436,6 +436,9 @@ fn regexp_initialize(env: crate::env::EnvRef, regexp: Value, source: Value, opti
     // Option warnings and coercion can freeze or initialize the receiver.
     check_mutable(env, regexp)?;
     compile_into(target, env, pattern, options, encoding)?;
+    if crate::object::value_class(regexp) == regexp_class() {
+        crate::object::nat_rust_freeze_value(regexp);
+    }
     Ok(regexp)
 }
 
@@ -1464,7 +1467,7 @@ fn regexp_union_compile(env: crate::env::EnvRef, source: Value, encoding: *mut c
     let string = string_pointer(source);
     crate::string_object::set_encoding(string, encoding);
     crate::object::nat_rust_freeze_value(source);
-    new_regexp_with(env, string, options, null_mut())
+    frozen_regexp(env, source, options, null_mut())
 }
 
 // Keep these tags in sync with PatternError above.

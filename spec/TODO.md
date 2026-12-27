@@ -1,6 +1,6 @@
 # Ruby Spec Porting TODO
 
-Source baseline is ruby/spec `0260823021feefce01cc18619f3e71825dd55219`. Paths are relative to `spec/`.
+Source baseline is ruby/spec `1e9bdcb94f8442c00d78c21b4670866d118962e8`. Paths are relative to `spec/`.
 
 | Marker | Status |
 | --- | --- |
@@ -361,8 +361,8 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/dir/close_spec.rb
 - [-] core/dir/delete_spec.rb
 - [x] core/dir/dir_spec.rb
-- [-] core/dir/each_child_spec.rb
-- [-] core/dir/each_spec.rb
+- [x] core/dir/each_child_spec.rb
+- [x] core/dir/each_spec.rb
 - [-] core/dir/element_reference_spec.rb
 - [-] core/dir/empty_spec.rb
 - [-] core/dir/entries_spec.rb
@@ -384,7 +384,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/dir/read_spec.rb
 - [x] core/dir/rewind_spec.rb
 - [-] core/dir/rmdir_spec.rb
-- [ ] core/dir/scan_spec.rb
+- [-] core/dir/scan_spec.rb
 - [x] core/dir/seek_spec.rb
 - [x] core/dir/tell_spec.rb
 - [x] core/dir/to_path_spec.rb
@@ -585,6 +585,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/enumerator/lazy/slice_when_spec.rb
 - [-] core/enumerator/lazy/take_spec.rb
 - [x] core/enumerator/lazy/take_while_spec.rb
+- [x] core/enumerator/lazy/tap_each_spec.rb
 - [-] core/enumerator/lazy/to_enum_spec.rb
 - [-] core/enumerator/lazy/uniq_spec.rb
 - [-] core/enumerator/lazy/with_index_spec.rb
@@ -616,7 +617,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/env/empty_spec.rb
 - [x] core/env/except_spec.rb
 - [x] core/env/fetch_spec.rb
-- [ ] core/env/fetch_values_spec.rb
+- [x] core/env/fetch_values_spec.rb
 - [x] core/env/filter_spec.rb
 - [x] core/env/has_key_spec.rb
 - [-] core/env/has_value_spec.rb
@@ -661,7 +662,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/exception/exit_value_spec.rb
 - [-] core/exception/frozen_error_spec.rb
 - [ ] core/exception/full_message_spec.rb
-- [x] core/exception/hierarchy_spec.rb
+- [-] core/exception/hierarchy_spec.rb
 - [x] core/exception/inspect_spec.rb
 - [ ] core/exception/interrupt_spec.rb
 - [x] core/exception/io_error_spec.rb
@@ -1022,7 +1023,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/integer/allbits_spec.rb
 - [x] core/integer/anybits_spec.rb
 - [x] core/integer/bit_and_spec.rb
-- [ ] core/integer/bit_count_spec.rb
+- [x] core/integer/bit_count_spec.rb
 - [x] core/integer/bit_length_spec.rb
 - [x] core/integer/bit_or_spec.rb
 - [x] core/integer/bit_xor_spec.rb
@@ -1175,9 +1176,10 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### core/io/buffer
 
-- [ ] core/io/buffer/advance_spec.rb
+- [x] core/io/buffer/advance_spec.rb
 - [x] core/io/buffer/and_spec.rb
-- [ ] core/io/buffer/bit_count_spec.rb
+- [x] core/io/buffer/bit_count_spec.rb
+- [ ] core/io/buffer/copy_spec.rb
 - [x] core/io/buffer/empty_spec.rb
 - [x] core/io/buffer/external_spec.rb
 - [-] core/io/buffer/for_spec.rb
@@ -1190,17 +1192,17 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/io/buffer/not_spec.rb
 - [x] core/io/buffer/null_spec.rb
 - [x] core/io/buffer/or_spec.rb
-- [ ] core/io/buffer/overlap_spec.rb
+- [x] core/io/buffer/overlap_spec.rb
 - [x] core/io/buffer/private_spec.rb
 - [x] core/io/buffer/readonly_spec.rb
 - [x] core/io/buffer/resize_spec.rb
 - [x] core/io/buffer/shared_spec.rb
-- [ ] core/io/buffer/slice_spec.rb
-- [ ] core/io/buffer/source_spec.rb
+- [x] core/io/buffer/slice_spec.rb
+- [x] core/io/buffer/source_spec.rb
 - [x] core/io/buffer/string_spec.rb
 - [x] core/io/buffer/transfer_spec.rb
 - [x] core/io/buffer/valid_spec.rb
-- [ ] core/io/buffer/view_spec.rb
+- [x] core/io/buffer/view_spec.rb
 - [ ] core/io/buffer/write_spec.rb
 - [x] core/io/buffer/xor_spec.rb
 
@@ -1361,7 +1363,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/matchdata/equal_value_spec.rb
 - [-] core/matchdata/hash_spec.rb
 - [x] core/matchdata/inspect_spec.rb
-- [ ] core/matchdata/integer_at_spec.rb
+- [-] core/matchdata/integer_at_spec.rb
 - [x] core/matchdata/length_spec.rb
 - [x] core/matchdata/match_length_spec.rb
 - [x] core/matchdata/match_spec.rb
@@ -1488,7 +1490,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/module/lt_spec.rb
 - [-] core/module/lte_spec.rb
 - [x] core/module/method_added_spec.rb
-- [ ] core/module/method_defined_spec.rb
+- [x] core/module/method_defined_spec.rb
 - [ ] core/module/method_removed_spec.rb
 - [ ] core/module/method_undefined_spec.rb
 - [ ] core/module/module_eval_spec.rb
@@ -1821,7 +1823,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/range/begin_spec.rb
 - [-] core/range/bsearch_spec.rb
 - [-] core/range/case_compare_spec.rb
-- [ ] core/range/clamp_spec.rb
+- [x] core/range/clamp_spec.rb
 - [x] core/range/clone_spec.rb
 - [x] core/range/count_spec.rb
 - [-] core/range/cover_spec.rb
@@ -2029,16 +2031,16 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/string/append_spec.rb
 - [x] core/string/ascii_only_spec.rb
 - [x] core/string/b_spec.rb
-- [ ] core/string/bit_clear_spec.rb
-- [ ] core/string/bit_count_spec.rb
-- [ ] core/string/bit_flip_spec.rb
-- [ ] core/string/bit_get_spec.rb
-- [ ] core/string/bit_set_p_spec.rb
-- [ ] core/string/bit_set_spec.rb
-- [ ] core/string/bitwise_and_spec.rb
-- [ ] core/string/bitwise_not_spec.rb
-- [ ] core/string/bitwise_or_spec.rb
-- [ ] core/string/bitwise_xor_spec.rb
+- [x] core/string/bit_clear_spec.rb
+- [x] core/string/bit_count_spec.rb
+- [x] core/string/bit_flip_spec.rb
+- [x] core/string/bit_get_spec.rb
+- [x] core/string/bit_set_p_spec.rb
+- [x] core/string/bit_set_spec.rb
+- [x] core/string/bitwise_and_spec.rb
+- [x] core/string/bitwise_not_spec.rb
+- [x] core/string/bitwise_or_spec.rb
+- [x] core/string/bitwise_xor_spec.rb
 - [x] core/string/byteindex_spec.rb
 - [-] core/string/byterindex_spec.rb
 - [x] core/string/bytes_spec.rb
@@ -2129,7 +2131,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/string/sum_spec.rb
 - [x] core/string/swapcase_spec.rb
 - [x] core/string/to_c_spec.rb
-- [x] core/string/to_f_spec.rb
+- [-] core/string/to_f_spec.rb
 - [x] core/string/to_i_spec.rb
 - [x] core/string/to_r_spec.rb
 - [x] core/string/to_s_spec.rb
@@ -2434,8 +2436,8 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/unboundmethod
 
 - [-] core/unboundmethod/arity_spec.rb
-- [-] core/unboundmethod/bind_call_spec.rb
-- [-] core/unboundmethod/bind_spec.rb
+- [x] core/unboundmethod/bind_call_spec.rb
+- [x] core/unboundmethod/bind_spec.rb
 - [-] core/unboundmethod/clone_spec.rb
 - [-] core/unboundmethod/dup_spec.rb
 - [-] core/unboundmethod/eql_spec.rb
@@ -4181,6 +4183,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 - [-] library/uri/decode_www_form_component_spec.rb
 - [-] library/uri/decode_www_form_spec.rb
+- [ ] library/uri/default_parser_spec.rb
 - [-] library/uri/encode_www_form_component_spec.rb
 - [-] library/uri/encode_www_form_spec.rb
 - [x] library/uri/eql_spec.rb
@@ -4190,6 +4193,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/uri/merge_spec.rb
 - [x] library/uri/normalize_spec.rb
 - [x] library/uri/parse_spec.rb
+- [ ] library/uri/parser_spec.rb
 - [x] library/uri/plus_spec.rb
 - [x] library/uri/regexp_spec.rb
 - [x] library/uri/route_from_spec.rb
@@ -4230,12 +4234,13 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] library/uri/generic/fragment_spec.rb
 - [-] library/uri/generic/hash_spec.rb
 - [-] library/uri/generic/hierarchical_spec.rb
-- [x] library/uri/generic/host_spec.rb
+- [-] library/uri/generic/host_spec.rb
 - [-] library/uri/generic/inspect_spec.rb
 - [-] library/uri/generic/merge_spec.rb
 - [-] library/uri/generic/minus_spec.rb
 - [-] library/uri/generic/normalize_spec.rb
 - [-] library/uri/generic/opaque_spec.rb
+- [ ] library/uri/generic/parser_spec.rb
 - [-] library/uri/generic/password_spec.rb
 - [-] library/uri/generic/path_spec.rb
 - [-] library/uri/generic/plus_spec.rb
@@ -4301,7 +4306,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] library/uri/parser/inspect_spec.rb
 - [x] library/uri/parser/join_spec.rb
 - [-] library/uri/parser/make_regexp_spec.rb
-- [x] library/uri/parser/parse_spec.rb
+- [-] library/uri/parser/parse_spec.rb
 - [-] library/uri/parser/split_spec.rb
 - [-] library/uri/parser/unescape_spec.rb
 
