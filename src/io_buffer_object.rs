@@ -423,6 +423,13 @@ fn attach_string(buffer: Value, string: Value, flags: u32) {
     state.source = pointer;
 }
 
+fn check_mapping_flags(env: crate::env::EnvRef, flags: u32) -> RubyResult<()> {
+    if flags & SHARED != 0 && flags & PRIVATE != 0 {
+        return integer_error(env, c"ArgumentError", c"Flags can't include both IO::Buffer::SHARED and IO::Buffer::PRIVATE!");
+    }
+    Ok(())
+}
+
 fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     use crate::errors::{raise, Part};
     let io = args.get(0);
@@ -500,6 +507,13 @@ fn buffer_map(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Key
         }
     }
     let requested = if args.len() > 3 { flags_argument(env, args.get(3))? } else { 0 };
+    check_mapping_flags(env, requested)?;
+    if requested & INTERNAL != 0 {
+        return integer_error(env, c"ArgumentError", c"IO::Buffer::INTERNAL can't be used with IO::Buffer.map!");
+    }
+    if requested & EXTERNAL != 0 {
+        return integer_error(env, c"ArgumentError", c"IO::Buffer::EXTERNAL can't be used with IO::Buffer.map!");
+    }
     let mut flags = MAPPED | (requested & READONLY);
     flags |= if requested & PRIVATE != 0 { PRIVATE } else { EXTERNAL | SHARED };
     let prot = if flags & READONLY != 0 { PROT_READ } else { PROT_READ | PROT_WRITE };
@@ -524,7 +538,23 @@ fn buffer_initialize(env: crate::env::EnvRef, receiver: Value, args: MethodArgs,
         let name = intern_method_name(c"DEFAULT_SIZE")?;
         send(env, class, c"const_get", &[name])?.as_fixnum().unwrap_or(0) as usize
     };
-    let flags = if args.len() > 1 { flags_argument(env, args.get(1))? } else { default_flags(size) };
+    let mut flags = if args.len() > 1 { flags_argument(env, args.get(1))? } else { 0 };
+    if size > 0 {
+        check_mapping_flags(env, flags)?;
+        if flags & EXTERNAL != 0 {
+            return integer_error(env, c"ArgumentError", c"IO::Buffer::EXTERNAL can't be used with IO::Buffer.new!");
+        }
+        if flags & INTERNAL != 0 {
+            if flags & MAPPED != 0 {
+                return integer_error(env, c"ArgumentError", c"Flags can't include both IO::Buffer::INTERNAL and IO::Buffer::MAPPED!");
+            }
+            if flags & (SHARED | PRIVATE) != 0 {
+                return integer_error(env, c"ArgumentError", c"IO::Buffer::SHARED and IO::Buffer::PRIVATE require IO::Buffer::MAPPED!");
+            }
+        } else if flags & MAPPED == 0 {
+            flags |= if flags & (SHARED | PRIVATE) != 0 { MAPPED } else { default_flags(size) };
+        }
+    }
     allocate_into(env, receiver, size, flags)?;
     Ok(Value::NIL)
 }
