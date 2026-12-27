@@ -5312,24 +5312,11 @@ fn unpack_method(env: crate::env::EnvRef, string: Value, format: Value, offset: 
     let mut start = 0usize;
     if let Some(offset) = offset {
         let offset = crate::value::coerce_value(env, offset, crate::value::ValueConversion::Integer)?;
-        let negative = crate::send_with_arguments(env, offset, c"negative?", &[])?.is_truthy();
-        if negative {
-            return crate::integer_methods::integer_error(env, c"ArgumentError", c"offset can't be negative");
-        }
-        let beyond = crate::send_with_arguments(env, offset, c">", &[Value::from_fixnum(size as i64)])?.is_truthy();
-        if beyond {
+        let position = offset.as_fixnum().and_then(|n| if n < 0 { size.checked_add_signed(n as isize) } else { Some(n as usize) });
+        let Some(position) = position.filter(|&n| n <= size) else {
             return crate::integer_methods::integer_error(env, c"ArgumentError", c"offset outside of string");
-        }
-        start = offset.as_fixnum().unwrap_or(0) as usize;
-        if start == size {
-            if single {
-                return Ok(Value::NIL);
-            }
-            let (handle, result) = Gc::<ArrayObject>::create(1)?;
-            let _lock = crate::gc::GcLock::new();
-            handle.push(Value::NIL);
-            return Ok(result);
-        }
+        };
+        start = position;
     }
     crate::string_unpacker::string_unpack(env, string, directives, start, single)
 }
