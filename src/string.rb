@@ -113,9 +113,14 @@ class String
   end
 
   def bitwise_and(other) = b.bitwise_and!(other)
+  def bitwise_or(other) = b.bitwise_or!(other)
 
   def bitwise_and!(other)
     bitwise_update(other) { |left, right| left & right }
+  end
+
+  def bitwise_or!(other)
+    bitwise_update(other) { |left, right| left | right }
   end
 
   private def bitwise_update(other)
