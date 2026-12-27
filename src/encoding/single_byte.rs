@@ -1,17 +1,9 @@
 use super::byte;
+use crate::encoding;
 // Unicode mappings for single-byte encodings.
 //
 // Each table maps bytes 0x80..=0xFF to Unicode codepoints. Bytes below 0x80
 // map to themselves, and -1 marks a byte the encoding leaves undefined.
-
-// Keep these numbers in sync with Encoding in encodings.hpp.
-const ASCII_8BIT: usize = 1;
-const US_ASCII: usize = 2;
-const IBM037: usize = 10;
-const IBM437_ENCODING: usize = 11;
-const IBM_UNMAPPED_FIRST: usize = 12;
-const IBM_UNMAPPED_LAST: usize = 26;
-const ISO_8859_1: usize = 27;
 
 /// The encoding has no mapping above U+007F yet.
 pub(crate) const UNMAPPED: i64 = -2;
@@ -29,43 +21,43 @@ enum Map {
 
 fn map(encoding: usize) -> Map {
     match encoding {
-        ASCII_8BIT => Map::Binary,
-        US_ASCII => Map::Ascii,
-        IBM037 => Map::Ebcdic,
-        IBM437_ENCODING => Map::Table(&IBM437),
-        IBM_UNMAPPED_FIRST..=IBM_UNMAPPED_LAST => Map::Unmapped,
-        ISO_8859_1 => Map::Identity,
-        28 => Map::Table(&ISO_8859_2),
-        29 => Map::Table(&ISO_8859_3),
-        30 => Map::Table(&ISO_8859_4),
-        31 => Map::Table(&ISO_8859_5),
-        32 => Map::Table(&ISO_8859_6),
-        33 => Map::Table(&ISO_8859_7),
-        34 => Map::Table(&ISO_8859_8),
-        35 => Map::Table(&ISO_8859_9),
-        36 => Map::Table(&ISO_8859_10),
-        37 => Map::Table(&ISO_8859_11),
-        38 => Map::Table(&ISO_8859_13),
-        39 => Map::Table(&ISO_8859_14),
-        40 => Map::Table(&ISO_8859_15),
-        41 => Map::Table(&ISO_8859_16),
-        42 => Map::Table(&KOI8_R),
-        43 => Map::Table(&KOI8_U),
-        44 => Map::Table(&WINDOWS_1250),
-        45 => Map::Table(&WINDOWS_1251),
-        46 => Map::Table(&WINDOWS_1252),
-        47 => Map::Table(&WINDOWS_1253),
-        48 => Map::Table(&WINDOWS_1254),
-        49 => Map::Table(&WINDOWS_1255),
-        50 => Map::Table(&WINDOWS_1256),
-        51 => Map::Table(&WINDOWS_1257),
-        52 => Map::Table(&WINDOWS_1258),
+        encoding::ASCII_8BIT => Map::Binary,
+        encoding::US_ASCII => Map::Ascii,
+        encoding::IBM037 => Map::Ebcdic,
+        encoding::IBM437 => Map::Table(&IBM437),
+        encoding::IBM720..=encoding::IBM869 => Map::Unmapped,
+        encoding::ISO_8859_1 => Map::Identity,
+        encoding::ISO_8859_2 => Map::Table(&ISO_8859_2),
+        encoding::ISO_8859_3 => Map::Table(&ISO_8859_3),
+        encoding::ISO_8859_4 => Map::Table(&ISO_8859_4),
+        encoding::ISO_8859_5 => Map::Table(&ISO_8859_5),
+        encoding::ISO_8859_6 => Map::Table(&ISO_8859_6),
+        encoding::ISO_8859_7 => Map::Table(&ISO_8859_7),
+        encoding::ISO_8859_8 => Map::Table(&ISO_8859_8),
+        encoding::ISO_8859_9 => Map::Table(&ISO_8859_9),
+        encoding::ISO_8859_10 => Map::Table(&ISO_8859_10),
+        encoding::ISO_8859_11 => Map::Table(&ISO_8859_11),
+        encoding::ISO_8859_13 => Map::Table(&ISO_8859_13),
+        encoding::ISO_8859_14 => Map::Table(&ISO_8859_14),
+        encoding::ISO_8859_15 => Map::Table(&ISO_8859_15),
+        encoding::ISO_8859_16 => Map::Table(&ISO_8859_16),
+        encoding::KOI8_R => Map::Table(&KOI8_R),
+        encoding::KOI8_U => Map::Table(&KOI8_U),
+        encoding::WINDOWS_1250 => Map::Table(&WINDOWS_1250),
+        encoding::WINDOWS_1251 => Map::Table(&WINDOWS_1251),
+        encoding::WINDOWS_1252 => Map::Table(&WINDOWS_1252),
+        encoding::WINDOWS_1253 => Map::Table(&WINDOWS_1253),
+        encoding::WINDOWS_1254 => Map::Table(&WINDOWS_1254),
+        encoding::WINDOWS_1255 => Map::Table(&WINDOWS_1255),
+        encoding::WINDOWS_1256 => Map::Table(&WINDOWS_1256),
+        encoding::WINDOWS_1257 => Map::Table(&WINDOWS_1257),
+        encoding::WINDOWS_1258 => Map::Table(&WINDOWS_1258),
         _ => Map::Unmapped,
     }
 }
 
 fn highest_byte(encoding: usize) -> i64 {
-    if encoding == US_ASCII {
+    if encoding == encoding::US_ASCII {
         0x7F
     } else {
         0xFF

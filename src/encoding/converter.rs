@@ -5,6 +5,7 @@ use super::transcode::{
     transcode, transcode_directly, ConvertRequest, ConvertResult, ConvertState, DirectOutcome, AFTER_OUTPUT, CRLF_NEWLINE, CR_NEWLINE,
     DECODE_ERROR, INVALID_REPLACE, LF_NEWLINE, NO_ERROR, PARTIAL_INPUT, UNDEF_REPLACE, UNIVERSAL_NEWLINE, XML_ATTR_CONTENT, XML_TEXT,
 };
+use super::{ASCII_8BIT, US_ASCII, UTF_16, UTF_16BE, UTF_16LE, UTF_32, UTF_32BE, UTF_32LE, UTF_8};
 use crate::object::Gc;
 use crate::{
     byte_buffer::{ByteResult, Bytes},
@@ -15,16 +16,6 @@ use crate::{
     ArrayObject, RubyResult, Value,
 };
 use core::ffi::{c_void, CStr};
-
-const BINARY: usize = 1;
-const US_ASCII: usize = 2;
-const UTF_8: usize = 3;
-const UTF_32LE: usize = 4;
-const UTF_32BE: usize = 5;
-const UTF_16LE: usize = 6;
-const UTF_16BE: usize = 7;
-const UTF_16: usize = 53;
-const UTF_32: usize = 54;
 
 // Shared with the native EncodingConverterObject, which marks the objects
 // for the collector. Null strings are empty.
@@ -117,7 +108,7 @@ fn new_string(bytes: &[u8], encoding: *mut c_void) -> RubyResult<Value> {
 /// A filename must remain usable even if the internal encoding cannot represent it.
 pub(crate) fn external_string(bytes: &[u8], source: *mut c_void) -> RubyResult<Value> {
     if number_of(source) == US_ASCII && !bytes.is_ascii() {
-        return new_string(bytes, encoding_object(BINARY));
+        return new_string(bytes, encoding_object(ASCII_8BIT));
     }
     let internal = super::nat_rust_default_internal_encoding();
     if !internal.is_null() && internal != source {
@@ -135,7 +126,7 @@ fn store(bytes: &[u8]) -> RubyResult<*mut c_void> {
     if bytes.is_empty() {
         return Ok(core::ptr::null_mut());
     }
-    Ok(pointer(new_string(bytes, encoding_object(BINARY))?))
+    Ok(pointer(new_string(bytes, encoding_object(ASCII_8BIT))?))
 }
 
 fn replace_contents(env: crate::env::EnvRef, string: Value, result: Value) -> RubyResult<()> {
@@ -693,7 +684,7 @@ fn converter_primitive_errinfo(env: crate::env::EnvRef, receiver: Value) -> Ruby
     let binary = |string: *mut c_void| {
         let mut bytes = Bytes::new();
         read_string(string, &mut bytes)?;
-        new_string(&bytes, encoding_object(BINARY))
+        new_string(&bytes, encoding_object(ASCII_8BIT))
     };
     let error_bytes = binary(converter_state(receiver).error_bytes)?;
     let readagain = binary(converter_state(receiver).last_readagain)?;
@@ -888,7 +879,7 @@ fn encode_in_place(
         crate::string_object::nat_rust_set_string_encoding(pointer(string), destination);
         return Ok(string);
     }
-    if number_of(source) == BINARY && number_of(destination) == BINARY {
+    if number_of(source) == ASCII_8BIT && number_of(destination) == ASCII_8BIT {
         return Ok(string);
     }
     let class = encoding_class(env, c"Converter")?;

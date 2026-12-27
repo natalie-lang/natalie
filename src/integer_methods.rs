@@ -2188,9 +2188,9 @@ fn bitwise_delegate(env: crate::env::EnvRef, left: Value, right: Value, name: &C
 
 fn nat_rust_chr_encoding_kind(encoding: *mut c_void) -> CharacterEncoding {
     match crate::string_object::encoding_number(encoding) {
-        2 => CharacterEncoding::Ascii,
-        1 => CharacterEncoding::Binary,
-        3 => CharacterEncoding::Utf8,
+        crate::encoding::US_ASCII => CharacterEncoding::Ascii,
+        crate::encoding::ASCII_8BIT => CharacterEncoding::Binary,
+        crate::encoding::UTF_8 => CharacterEncoding::Utf8,
         _ => CharacterEncoding::Other,
     }
 }

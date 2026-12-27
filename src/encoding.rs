@@ -407,8 +407,67 @@ fn wide_is_char_boundary(bytes: &[u8], length: usize, offset: usize, unit: u8, b
     !is_low_surrogate(utf16_unit(bytes, offset, big_endian))
 }
 
-// Every native encoding belongs to one decoding family. Keep these numbers
-// in sync with Encoding in encodings.hpp.
+pub(crate) const ASCII_8BIT: usize = 1;
+pub(crate) const US_ASCII: usize = 2;
+pub(crate) const UTF_8: usize = 3;
+pub(crate) const UTF_32LE: usize = 4;
+pub(crate) const UTF_32BE: usize = 5;
+pub(crate) const UTF_16LE: usize = 6;
+pub(crate) const UTF_16BE: usize = 7;
+pub(crate) const SHIFT_JIS: usize = 8;
+pub(crate) const EUC_JP: usize = 9;
+pub(crate) const IBM037: usize = 10;
+pub(crate) const IBM437: usize = 11;
+pub(crate) const IBM720: usize = 12;
+pub(crate) const IBM737: usize = 13;
+pub(crate) const IBM775: usize = 14;
+pub(crate) const IBM850: usize = 15;
+pub(crate) const IBM852: usize = 16;
+pub(crate) const IBM855: usize = 17;
+pub(crate) const IBM857: usize = 18;
+pub(crate) const IBM860: usize = 19;
+pub(crate) const IBM861: usize = 20;
+pub(crate) const IBM862: usize = 21;
+pub(crate) const IBM863: usize = 22;
+pub(crate) const IBM864: usize = 23;
+pub(crate) const IBM865: usize = 24;
+pub(crate) const IBM866: usize = 25;
+pub(crate) const IBM869: usize = 26;
+pub(crate) const ISO_8859_1: usize = 27;
+pub(crate) const ISO_8859_2: usize = 28;
+pub(crate) const ISO_8859_3: usize = 29;
+pub(crate) const ISO_8859_4: usize = 30;
+pub(crate) const ISO_8859_5: usize = 31;
+pub(crate) const ISO_8859_6: usize = 32;
+pub(crate) const ISO_8859_7: usize = 33;
+pub(crate) const ISO_8859_8: usize = 34;
+pub(crate) const ISO_8859_9: usize = 35;
+pub(crate) const ISO_8859_10: usize = 36;
+pub(crate) const ISO_8859_11: usize = 37;
+pub(crate) const ISO_8859_13: usize = 38;
+pub(crate) const ISO_8859_14: usize = 39;
+pub(crate) const ISO_8859_15: usize = 40;
+pub(crate) const ISO_8859_16: usize = 41;
+pub(crate) const KOI8_R: usize = 42;
+pub(crate) const KOI8_U: usize = 43;
+pub(crate) const WINDOWS_1250: usize = 44;
+pub(crate) const WINDOWS_1251: usize = 45;
+pub(crate) const WINDOWS_1252: usize = 46;
+pub(crate) const WINDOWS_1253: usize = 47;
+pub(crate) const WINDOWS_1254: usize = 48;
+pub(crate) const WINDOWS_1255: usize = 49;
+pub(crate) const WINDOWS_1256: usize = 50;
+pub(crate) const WINDOWS_1257: usize = 51;
+pub(crate) const WINDOWS_1258: usize = 52;
+pub(crate) const UTF_16: usize = 53;
+pub(crate) const UTF_32: usize = 54;
+pub(crate) const UTF_7: usize = 55;
+pub(crate) const ISO_2022_JP: usize = 56;
+pub(crate) const BIG5: usize = 57;
+pub(crate) const GB18030: usize = 58;
+pub(crate) const EUC_KR: usize = 59;
+
+// Every native encoding belongs to one decoding family.
 #[derive(Clone, Copy)]
 enum Family {
     Utf8,
@@ -421,19 +480,17 @@ enum Family {
     Dummy,
 }
 
-const IBM037: usize = 10;
-
 fn family(encoding: usize) -> Family {
     match encoding {
-        3 => Family::Utf8,
-        4 => Family::Wide { unit: 4, big_endian: false },
-        5 => Family::Wide { unit: 4, big_endian: true },
-        6 => Family::Wide { unit: 2, big_endian: false },
-        7 => Family::Wide { unit: 2, big_endian: true },
+        UTF_8 => Family::Utf8,
+        UTF_32LE => Family::Wide { unit: 4, big_endian: false },
+        UTF_32BE => Family::Wide { unit: 4, big_endian: true },
+        UTF_16LE => Family::Wide { unit: 2, big_endian: false },
+        UTF_16BE => Family::Wide { unit: 2, big_endian: true },
         SHIFT_JIS | EUC_JP | BIG5 | GB18030 | EUC_KR => Family::MultiByte,
-        1 | 2 | 10..=52 => Family::SingleByte,
-        53 => Family::Marked { unit: 2 },
-        54 => Family::Marked { unit: 4 },
+        ASCII_8BIT | US_ASCII | IBM037..=WINDOWS_1258 => Family::SingleByte,
+        UTF_16 => Family::Marked { unit: 2 },
+        UTF_32 => Family::Marked { unit: 4 },
         _ => Family::Dummy,
     }
 }
@@ -820,18 +877,6 @@ pub(crate) fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize
     })
 }
 
-const US_ASCII: usize = 2;
-pub(crate) const UTF_8: usize = 3;
-pub(crate) const UTF_32LE: usize = 4;
-pub(crate) const UTF_32BE: usize = 5;
-pub(crate) const UTF_16LE: usize = 6;
-pub(crate) const UTF_16BE: usize = 7;
-pub(crate) const SHIFT_JIS: usize = 8;
-pub(crate) const EUC_JP: usize = 9;
-const BIG5: usize = 57;
-pub(crate) const GB18030: usize = 58;
-pub(crate) const EUC_KR: usize = 59;
-
 fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
     crate::string_object::encoding_number(encoding)
 }
@@ -922,65 +967,65 @@ pub(crate) fn nat_rust_compatible_value_encodings(env: crate::env::EnvRef, first
 
 // Every encoding's number and names, primary name first, in definition order.
 const ENCODING_NAMES: &[(usize, &[&CStr])] = &[
-    (1, &[c"ASCII-8BIT", c"BINARY"]),
-    (2, &[c"US-ASCII", c"ASCII", c"ANSI_X3.4-1968", c"646"]),
-    (3, &[c"UTF-8", c"CP65001"]),
-    (6, &[c"UTF-16LE"]),
-    (7, &[c"UTF-16BE"]),
-    (53, &[c"UTF-16"]),
-    (4, &[c"UTF-32LE", c"UCS-4LE"]),
-    (5, &[c"UTF-32BE", c"UCS-4BE"]),
-    (54, &[c"UTF-32"]),
-    (55, &[c"UTF-7", c"CP65000"]),
-    (56, &[c"ISO-2022-JP", c"ISO2022-JP"]),
-    (10, &[c"IBM037", c"ebcdic-cp-us"]),
-    (11, &[c"IBM437", c"CP437"]),
-    (12, &[c"IBM720", c"CP720"]),
-    (13, &[c"IBM737", c"CP737"]),
-    (14, &[c"IBM775", c"CP775"]),
-    (15, &[c"IBM850", c"CP850"]),
-    (16, &[c"IBM852", c"CP852"]),
-    (17, &[c"IBM855", c"CP855"]),
-    (18, &[c"IBM857", c"CP857"]),
-    (19, &[c"IBM860", c"CP860"]),
-    (20, &[c"IBM861", c"CP861"]),
-    (21, &[c"IBM862", c"CP862"]),
-    (22, &[c"IBM863", c"CP863"]),
-    (23, &[c"IBM864", c"CP864"]),
-    (24, &[c"IBM865", c"CP865"]),
-    (25, &[c"IBM866", c"CP866"]),
-    (26, &[c"IBM869", c"CP869"]),
+    (ASCII_8BIT, &[c"ASCII-8BIT", c"BINARY"]),
+    (US_ASCII, &[c"US-ASCII", c"ASCII", c"ANSI_X3.4-1968", c"646"]),
+    (UTF_8, &[c"UTF-8", c"CP65001"]),
+    (UTF_16LE, &[c"UTF-16LE"]),
+    (UTF_16BE, &[c"UTF-16BE"]),
+    (UTF_16, &[c"UTF-16"]),
+    (UTF_32LE, &[c"UTF-32LE", c"UCS-4LE"]),
+    (UTF_32BE, &[c"UTF-32BE", c"UCS-4BE"]),
+    (UTF_32, &[c"UTF-32"]),
+    (UTF_7, &[c"UTF-7", c"CP65000"]),
+    (ISO_2022_JP, &[c"ISO-2022-JP", c"ISO2022-JP"]),
+    (IBM037, &[c"IBM037", c"ebcdic-cp-us"]),
+    (IBM437, &[c"IBM437", c"CP437"]),
+    (IBM720, &[c"IBM720", c"CP720"]),
+    (IBM737, &[c"IBM737", c"CP737"]),
+    (IBM775, &[c"IBM775", c"CP775"]),
+    (IBM850, &[c"IBM850", c"CP850"]),
+    (IBM852, &[c"IBM852", c"CP852"]),
+    (IBM855, &[c"IBM855", c"CP855"]),
+    (IBM857, &[c"IBM857", c"CP857"]),
+    (IBM860, &[c"IBM860", c"CP860"]),
+    (IBM861, &[c"IBM861", c"CP861"]),
+    (IBM862, &[c"IBM862", c"CP862"]),
+    (IBM863, &[c"IBM863", c"CP863"]),
+    (IBM864, &[c"IBM864", c"CP864"]),
+    (IBM865, &[c"IBM865", c"CP865"]),
+    (IBM866, &[c"IBM866", c"CP866"]),
+    (IBM869, &[c"IBM869", c"CP869"]),
     (SHIFT_JIS, &[c"Shift_JIS", c"SJIS"]),
     (EUC_JP, &[c"EUC-JP", c"eucJP"]),
     (EUC_KR, &[c"EUC-KR", c"eucKR"]),
     (BIG5, &[c"Big5", c"CP950"]),
     (GB18030, &[c"GB18030"]),
-    (27, &[c"ISO-8859-1", c"ISO8859-1"]),
-    (28, &[c"ISO-8859-2", c"ISO8859-2"]),
-    (29, &[c"ISO-8859-3", c"ISO8859-3"]),
-    (30, &[c"ISO-8859-4", c"ISO8859-4"]),
-    (31, &[c"ISO-8859-5", c"ISO8859-5"]),
-    (32, &[c"ISO-8859-6", c"ISO8859-6"]),
-    (33, &[c"ISO-8859-7", c"ISO8859-7"]),
-    (34, &[c"ISO-8859-8", c"ISO8859-8"]),
-    (35, &[c"ISO-8859-9", c"ISO8859-9"]),
-    (36, &[c"ISO-8859-10", c"ISO8859-10"]),
-    (37, &[c"ISO-8859-11", c"ISO8859-11"]),
-    (38, &[c"ISO-8859-13", c"ISO8859-13"]),
-    (39, &[c"ISO-8859-14", c"ISO8859-14"]),
-    (40, &[c"ISO-8859-15", c"ISO8859-15"]),
-    (41, &[c"ISO-8859-16", c"ISO8859-16"]),
-    (42, &[c"KOI8-R", c"CP878"]),
-    (43, &[c"KOI8-U"]),
-    (44, &[c"Windows-1250", c"CP1250"]),
-    (45, &[c"Windows-1251", c"CP1251"]),
-    (46, &[c"Windows-1252", c"CP1252"]),
-    (47, &[c"Windows-1253", c"CP1253"]),
-    (48, &[c"Windows-1254", c"CP1254"]),
-    (49, &[c"Windows-1255", c"CP1255"]),
-    (50, &[c"Windows-1256", c"CP1256"]),
-    (51, &[c"Windows-1257", c"CP1257"]),
-    (52, &[c"Windows-1258", c"CP1258"]),
+    (ISO_8859_1, &[c"ISO-8859-1", c"ISO8859-1"]),
+    (ISO_8859_2, &[c"ISO-8859-2", c"ISO8859-2"]),
+    (ISO_8859_3, &[c"ISO-8859-3", c"ISO8859-3"]),
+    (ISO_8859_4, &[c"ISO-8859-4", c"ISO8859-4"]),
+    (ISO_8859_5, &[c"ISO-8859-5", c"ISO8859-5"]),
+    (ISO_8859_6, &[c"ISO-8859-6", c"ISO8859-6"]),
+    (ISO_8859_7, &[c"ISO-8859-7", c"ISO8859-7"]),
+    (ISO_8859_8, &[c"ISO-8859-8", c"ISO8859-8"]),
+    (ISO_8859_9, &[c"ISO-8859-9", c"ISO8859-9"]),
+    (ISO_8859_10, &[c"ISO-8859-10", c"ISO8859-10"]),
+    (ISO_8859_11, &[c"ISO-8859-11", c"ISO8859-11"]),
+    (ISO_8859_13, &[c"ISO-8859-13", c"ISO8859-13"]),
+    (ISO_8859_14, &[c"ISO-8859-14", c"ISO8859-14"]),
+    (ISO_8859_15, &[c"ISO-8859-15", c"ISO8859-15"]),
+    (ISO_8859_16, &[c"ISO-8859-16", c"ISO8859-16"]),
+    (KOI8_R, &[c"KOI8-R", c"CP878"]),
+    (KOI8_U, &[c"KOI8-U"]),
+    (WINDOWS_1250, &[c"Windows-1250", c"CP1250"]),
+    (WINDOWS_1251, &[c"Windows-1251", c"CP1251"]),
+    (WINDOWS_1252, &[c"Windows-1252", c"CP1252"]),
+    (WINDOWS_1253, &[c"Windows-1253", c"CP1253"]),
+    (WINDOWS_1254, &[c"Windows-1254", c"CP1254"]),
+    (WINDOWS_1255, &[c"Windows-1255", c"CP1255"]),
+    (WINDOWS_1256, &[c"Windows-1256", c"CP1256"]),
+    (WINDOWS_1257, &[c"Windows-1257", c"CP1257"]),
+    (WINDOWS_1258, &[c"Windows-1258", c"CP1258"]),
 ];
 
 // Defines Encoding's constants for one name, following CRuby's
@@ -1125,7 +1170,6 @@ pub(crate) extern "C" fn nat_rust_encoding_set_default(kind: u8, encoding: *mut 
     }
 }
 
-const ASCII_8BIT: usize = 1;
 const DEFAULT_EXTERNAL: u8 = 0;
 const DEFAULT_INTERNAL: u8 = 1;
 
@@ -1306,9 +1350,9 @@ pub(crate) mod methods {
 
     fn inspect(env: crate::env::EnvRef, encoding: Value) -> RubyResult<Value> {
         let number = number_of(encoding);
-        let output = string(if number == super::BINARY_NUMBER { c"#<Encoding:BINARY (" } else { c"#<Encoding:" })?;
+        let output = string(if number == super::ASCII_8BIT { c"#<Encoding:BINARY (" } else { c"#<Encoding:" })?;
         push(env, output, primary_name(encoding)?)?;
-        let suffix = if number == super::BINARY_NUMBER {
+        let suffix = if number == super::ASCII_8BIT {
             c")>"
         } else if is_dummy(number) {
             c" (dummy)>"
@@ -1483,8 +1527,6 @@ pub(crate) mod methods {
         crate::write_value_outcome(outcome, payload)
     }
 }
-
-const BINARY_NUMBER: usize = 1;
 
 /// The encoding of a String, Symbol, or Regexp, an Encoding itself, or null
 /// for any other value.
