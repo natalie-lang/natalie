@@ -148,7 +148,14 @@ class Dir
         pattern
           .scan(%r{([^/]+)(/*)})
           .map do |name, separator|
-            matcher = name == '**' && !separator.empty? ? :recursive : glob_matcher(name, flags)
+            matcher =
+              if !separator.empty? && name == '***'
+                :follow
+              elsif !separator.empty? && name == '**'
+                :recursive
+              else
+                glob_matcher(name, flags)
+              end
             [matcher, separator, name.start_with?('.') || @dotmatch]
           end
     end
@@ -157,7 +164,8 @@ class Dir
       return yield @prefix if @parts.empty?
       directory = @prefix.empty? ? (@base || '.') : @prefix
       return if @base && @prefix.empty? && !File.directory?(directory)
-      walk(directory, @prefix, [0], false, &block)
+      ancestors = [] if @parts.any? { |part| part.first == :follow }
+      walk(directory, @prefix, [0], false, ancestors, &block)
     end
 
     private
@@ -228,10 +236,16 @@ class Dir
     # An index identifies the next component to match. A recursive wildcard
     # can both consume a directory and match zero levels, so several indices
     # can be active in the same directory. Visit each child only once.
-    def walk(directory, prefix, indices, descending, &block)
+    def walk(directory, prefix, indices, descending, ancestors, &block)
+      if ancestors
+        stat = File.stat(directory)
+        identity = [stat.dev, stat.ino]
+        cycle = ancestors.include?(identity)
+        ancestors = ancestors + [identity]
+      end
       active = indices.dup
       active.each do |i|
-        next unless @parts[i].first == :recursive
+        next unless @parts[i].first.is_a?(Symbol)
         if i + 1 == @parts.length
           yield prefix unless prefix.empty?
           yield '/' if prefix.empty? && @base
@@ -239,6 +253,8 @@ class Dir
           active << i + 1
         end
       end
+
+      return if cycle
 
       literal = @parts[active.first].first
       direct = active.size == 1 && literal.is_a?(String)
@@ -258,10 +274,11 @@ class Dir
         active.each do |i|
           matcher, separator, dot = @parts[i]
           next if !dot && entry.start_with?('.')
-          if matcher == :recursive
+          if matcher.is_a?(Symbol)
             next if entry == '.'
             child ||= File.join(directory, entry)
-            next unless File.directory?(child) && !File.symlink?(child)
+            next unless File.directory?(child)
+            next if matcher == :recursive && File.symlink?(child)
             (branches ||= []) << i
           elsif direct || (matcher.is_a?(Regexp) ? matcher.match?(entry) : matcher == entry)
             if separator.empty?
@@ -284,7 +301,7 @@ class Dir
         end
         if branches
           branches.uniq! if branches.size > 1
-          walk(child, prefix + entry + slash, branches, !direct, &block)
+          walk(child, prefix + entry + slash, branches, !direct, ancestors, &block)
         end
       end
     end
