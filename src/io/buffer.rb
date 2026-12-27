@@ -46,7 +46,6 @@ class IO
     INTERNAL = 2
     MAPPED = 4
     SHARED = 8
-    LOCKED = 32
     PRIVATE = 64
     READONLY = 128
 
