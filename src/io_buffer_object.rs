@@ -690,6 +690,22 @@ fn buffer_locked(env: crate::env::EnvRef, receiver: Value, _: MethodArgs, _: Key
     result
 }
 
+fn buffer_advance(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    crate::assert_not_frozen(env, receiver)?;
+    let amount = non_negative(env, args.get(0), c"Amount can't be negative!")?;
+    assert_valid(env, receiver)?;
+    let state = state_of(receiver);
+    if state.source.is_null() {
+        return buffer_error(env, c"AccessError", c"Cannot advance an owning buffer!");
+    }
+    if amount > state.size {
+        return integer_error(env, c"ArgumentError", c"Advance amount exceeds buffer size!");
+    }
+    state.offset = state.offset.wrapping_add(amount);
+    state.size = state.size.wrapping_sub(amount);
+    Ok(receiver)
+}
+
 fn buffer_bit_count(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     let (offset, length) = span(env, receiver, args, 0)?;
     assert_valid(env, receiver)?;
@@ -980,6 +996,7 @@ rust_method!(nat_rust_io_buffer_source, |_, receiver, _, _, _| {
     let source = state_of(receiver).source;
     Ok(if source.is_null() { Value::NIL } else { Value::from_bits(source as u64) })
 });
+rust_method!(nat_rust_io_buffer_advance, buffer_advance);
 rust_method!(nat_rust_io_buffer_bit_count, buffer_bit_count);
 rust_method!(nat_rust_io_buffer_get_values, buffer_get_values);
 rust_method!(nat_rust_io_buffer_size, |_, receiver, _, _, _| Ok(Value::from_fixnum(state_of(receiver).size as i64)));
