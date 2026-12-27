@@ -3,6 +3,8 @@ end
 
 class ScriptError < Exception
 end
+class AbstractMethodError < ScriptError
+end
 class LoadError < ScriptError
 end
 class NotImplementedError < ScriptError

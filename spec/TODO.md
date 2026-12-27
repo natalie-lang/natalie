@@ -662,7 +662,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/exception/exit_value_spec.rb
 - [-] core/exception/frozen_error_spec.rb
 - [ ] core/exception/full_message_spec.rb
-- [x] core/exception/hierarchy_spec.rb
+- [-] core/exception/hierarchy_spec.rb
 - [x] core/exception/inspect_spec.rb
 - [ ] core/exception/interrupt_spec.rb
 - [x] core/exception/io_error_spec.rb
