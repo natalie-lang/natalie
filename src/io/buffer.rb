@@ -1,5 +1,11 @@
 class IO
   class Buffer
+    def <=>(other)
+      return unless other.is_a?(Buffer)
+      return size <=> other.size unless size == other.size
+      get_string <=> other.get_string
+    end
+
     class AccessError < RuntimeError
     end
 
