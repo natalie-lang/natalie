@@ -847,6 +847,13 @@ fn combine_into(env: crate::env::EnvRef, receiver: Value, mask: Option<Value>, k
             if state_of(mask).size == 0 {
                 return buffer_error(env, c"MaskError", c"Zero-length mask given!");
             }
+            if in_place && state_of(receiver).size > 0 {
+                let start = state_of(receiver).base as usize;
+                let other = state_of(mask).base as usize;
+                if start < other.saturating_add(state_of(mask).size) && other < start.saturating_add(state_of(receiver).size) {
+                    return buffer_error(env, c"MaskError", c"Mask overlaps source buffer!");
+                }
+            }
             Some(mask)
         }
         None => None,
