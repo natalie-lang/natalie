@@ -112,6 +112,20 @@ class String
     self
   end
 
+  def bitwise_and(other) = b.bitwise_and!(other)
+
+  def bitwise_and!(other)
+    bitwise_update(other) { |left, right| left & right }
+  end
+
+  private def bitwise_update(other)
+    other = String.try_convert(other) or raise TypeError, 'expected a String'
+    raise ArgumentError, 'byte sizes differ' unless bytesize == other.bytesize
+    raise FrozenError, "can't modify frozen String" if frozen?
+    bytesize.times { |i| setbyte(i, yield(getbyte(i), other.getbyte(i))) }
+    self
+  end
+
   private def translate_hash(table, inplace)
     raise ArgumentError, "invalid byte sequence in #{encoding}" unless valid_encoding?
     replacements = {}
