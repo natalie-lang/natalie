@@ -721,6 +721,24 @@ fn get_value(env: crate::env::EnvRef, receiver: Value, name: Value, offset: Valu
     send(env, bytes, c"unpack1", &[text(directive)?])
 }
 
+fn buffer_get_values(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
+    let Some(types) = Gc::<ArrayObject>::from_value(args.get(0)) else { return wrong_type(env, args.get(0), c"Array") };
+    let mut offset = offset_argument(env, args.get(1))?;
+    let (values, result) = Gc::<ArrayObject>::create(types.len())?;
+    for index in 0..types.len() {
+        let Some(name) = types.get(index) else { break };
+        let (directive, width) = data_type(env, name)?;
+        if offset.saturating_add(width) > state_of(receiver).size {
+            return type_extends_beyond(env, offset, state_of(receiver).size);
+        }
+        let bytes = get_string(env, receiver, offset, width, nat_rust_binary_encoding())?;
+        let value = send(env, bytes, c"unpack1", &[text(directive)?])?;
+        values.push(value);
+        offset = offset.wrapping_add(width);
+    }
+    Ok(result)
+}
+
 fn buffer_get_value(env: crate::env::EnvRef, receiver: Value, args: MethodArgs, _: Keywords, _: crate::Block<'_>) -> RubyResult<Value> {
     get_value(env, receiver, args.get(0), args.get(1))
 }
@@ -911,6 +929,7 @@ rust_method!(nat_rust_io_buffer_string, buffer_string);
 rust_method!(nat_rust_io_buffer_map, buffer_map);
 rust_method!(nat_rust_io_buffer_initialize, buffer_initialize);
 rust_method!(nat_rust_io_buffer_bit_count, buffer_bit_count);
+rust_method!(nat_rust_io_buffer_get_values, buffer_get_values);
 rust_method!(nat_rust_io_buffer_size, |_, receiver, _, _, _| Ok(Value::from_fixnum(state_of(receiver).size as i64)));
 rust_method!(nat_rust_io_buffer_null, |_, receiver, _, _, _| Ok(Value::from_bool(state_of(receiver).base.is_null())));
 rust_method!(nat_rust_io_buffer_empty, |_, receiver, _, _, _| Ok(Value::from_bool(state_of(receiver).size == 0)));
