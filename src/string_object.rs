@@ -5047,6 +5047,13 @@ fn translate_method(
     squeeze: bool,
     inplace: bool,
 ) -> RubyResult<Value> {
+    if args.len() == 1 {
+        if inplace {
+            crate::assert_not_frozen(env, string)?;
+        }
+        let table = crate::value::coerce_value(env, args.get(0), crate::value::ValueConversion::Hash)?;
+        return crate::send_with_arguments(env, string, c"translate_hash", &[table, Value::from_bool(inplace)]);
+    }
     nat_rust_translate_string(env, string_pointer(string), args.get(0), args.get(1), squeeze, inplace)
 }
 
