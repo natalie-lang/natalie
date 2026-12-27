@@ -182,10 +182,11 @@ fn blocking(block: crate::Block<'_>) -> RubyResult<Value> {
 
 fn set_scheduler(env: crate::env::EnvRef, scheduler: Value) -> RubyResult<Value> {
     if !scheduler.is_nil() {
-        let required: [(&CStr, &CStr); 4] = [
+        let required: [(&CStr, &CStr); 5] = [
             (c"block", c"Scheduler must implement #block"),
             (c"unblock", c"Scheduler must implement #unblock"),
             (c"kernel_sleep", c"Scheduler must implement #kernel_sleep"),
+            (c"fiber_interrupt", c"Scheduler must implement #fiber_interrupt"),
             (c"io_wait", c"Scheduler must implement #io_wait"),
         ];
         let mut index = 0;
@@ -194,10 +195,6 @@ fn set_scheduler(env: crate::env::EnvRef, scheduler: Value) -> RubyResult<Value>
                 return integer_error(env, c"ArgumentError", message);
             }
             index = index.wrapping_add(1);
-        }
-        if !crate::responds_to(env, scheduler, c"fiber_interrupt")? {
-            let message = crate::format_start(c"Scheduler should implement #fiber_interrupt")?;
-            crate::errors::nat_rust_env_warn_message(env, message)?;
         }
     }
     crate::thread_object::thread_data(crate::thread_object::current_thread_value()).set_fiber_scheduler(scheduler);
