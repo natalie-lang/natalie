@@ -25,7 +25,9 @@ describe 'class' do
       parent.subclasses.should include(copy)
       child.subclasses.should == [grandchild]
       Module.subclasses.should include(Class)
-      Class.allocate.subclasses.should == []
+      ruby_version_is ''...'4.1' do
+        Class.allocate.subclasses.should == []
+      end
     end
 
     it 'does not keep unused subclasses alive' do

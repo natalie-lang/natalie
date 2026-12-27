@@ -294,7 +294,6 @@ const VOID_P: c_int = 41;
 fn allocator_for(object_type: c_int) -> Option<(ConstructCell, bool)> {
     let construct: ConstructCell = match object_type {
         ARRAY => crate::array_object::construct_array,
-        CLASS => crate::class_object::construct_class,
         COMPLEX => crate::complex_object::construct_complex,
         DIR => crate::dir_object::construct_dir,
         ENCODING_CONVERTER => crate::encoding::converter::construct_converter,

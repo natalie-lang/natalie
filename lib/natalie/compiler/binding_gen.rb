@@ -270,7 +270,7 @@ gen.rust_binding('Binding', 'source_location', 'nat_rust_binding_source_location
 gen.undefine_instance_method('Class', 'module_function')
 gen.undefine_instance_method('Class', 'append_features')
 gen.undefine_instance_method('Class', 'prepend_features')
-gen.rust_binding('Class', 'initialize', 'nat_rust_class_initialize_method', argc: 0..1, pass_block: true, visibility: :private)
+gen.rust_binding('Class', 'new', 'nat_rust_class_new', argc: 0..1, pass_block: true, ruby_method_type: :class)
 gen.rust_binding('Class', 'superclass', 'nat_rust_class_superclass_method', argc: 0)
 gen.rust_binding('Class', 'subclasses', 'nat_rust_class_subclasses_method', argc: 0)
 gen.rust_binding('Class', 'inherited', 'nat_rust_class_inherited', argc: 1, visibility: :private)
