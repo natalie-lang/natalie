@@ -8,7 +8,8 @@ static const char *entry_type(DIR *dir, const struct dirent *entry) {
     unsigned char type = entry->d_type;
     if (type == DT_UNKNOWN) {
         struct stat status;
-        if (fstatat(dirfd(dir), entry->d_name, &status, AT_SYMLINK_NOFOLLOW) == 0)
+        int fd = dirfd(dir);
+        if (fd >= 0 && fstatat(fd, entry->d_name, &status, AT_SYMLINK_NOFOLLOW) == 0)
             type = IFTODT(status.st_mode);
     }
     switch (type) {
