@@ -1467,7 +1467,7 @@ fn regexp_union_compile(env: crate::env::EnvRef, source: Value, encoding: *mut c
     let string = string_pointer(source);
     crate::string_object::set_encoding(string, encoding);
     crate::object::nat_rust_freeze_value(source);
-    new_regexp_with(env, string, options, null_mut())
+    frozen_regexp(env, source, options, null_mut())
 }
 
 // Keep these tags in sync with PatternError above.

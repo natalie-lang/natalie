@@ -135,7 +135,13 @@ describe 'regexp' do
       union = Regexp.union('', 'a', '')
       union.source.should == '|a|'
       union.match?('').should == true
-      Regexp.union.frozen?.should == false
+      ruby_version_is ''...'4.1' do
+        Regexp.union.frozen?.should == false
+      end
+      ruby_version_is '4.1' do
+        Regexp.union.should.frozen?
+        union.should.frozen?
+      end
     end
 
     it 'uses implicit array conversion and falls back to strings after a nil regexp conversion' do
