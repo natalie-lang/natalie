@@ -46,7 +46,7 @@ class Dir
     end
 
     def chroot(path) = rust_call!('nat_rust_dir_chroot', path)
-    def mkdir(path, mode = 0o777) = rust_call!('nat_rust_dir_mkdir', path, mode)
+    def mkdir(path, mode = 0o777, perm: mode) = rust_call!('nat_rust_dir_mkdir', path, perm)
     def rmdir(path) = rust_call!('nat_rust_dir_rmdir', path)
     alias delete rmdir
     alias unlink rmdir
