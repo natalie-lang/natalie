@@ -2423,10 +2423,28 @@ pub(crate) fn undefined_method_error<T>(env: crate::env::EnvRef, module: *mut c_
 fn read_aliased_method(env: crate::env::EnvRef, owner: Value, name: *mut c_void) -> RubyResult<(crate::method::MethodRef, u32)> {
     crate::assert_not_frozen_for(env, owner, owner)?;
     let module = owner.to_bits() as *mut c_void;
-    match find_method(module, name) {
-        Some((Some(method), visibility)) => Ok((method, visibility)),
-        _ => undefined_method_error(env, module, name),
+    use crate::errors::{deprecation_warn, Part};
+    let symbol = Value::from_bits(name as u64);
+    if let Some((Some(method), visibility)) = find_method(module, name) {
+        return Ok((method, visibility));
     }
+    if nat_rust_is_module_owner(module) {
+        let object = crate::object::nat_rust_builtin_class(crate::object::BuiltinClass::Object);
+        if let Some((Some(method), visibility)) = find_method(object, name) {
+            deprecation_warn(
+                env,
+                &[
+                    Part::Text(b"the fallback to Object for alias of '"),
+                    crate::symbol_object::name_part(symbol),
+                    Part::Text(b"' in module '"),
+                    Part::Display(owner),
+                    Part::Text(b"' is deprecated and will be removed in Ruby 4.3"),
+                ],
+            )?;
+            return Ok((method, visibility));
+        }
+    }
+    undefined_method_error(env, module, name)
 }
 
 /// Sets the visibility of `name` in `receiver`, copying an inherited method

@@ -640,17 +640,17 @@ class Object
   def module_specs_public_method_on_object_for_kernel_private; end
 end
 
-NATFIXME 'Apply Kernel visibility to methods defined on Object', exception: NameError, message: "undefined method 'module_specs_public_method_on_object' for module 'Kernel'" do
-  module Kernel
-    def module_specs_public_method_on_kernel; end
+module Kernel
+  def module_specs_public_method_on_kernel; end
 
-    ruby_version_is ""..."4.2" do
-      deprecated, Warning[:deprecated] = Warning[:deprecated], false
-      alias_method :module_specs_alias_on_kernel, :module_specs_public_method_on_object
-    ensure
-      Warning[:deprecated] = deprecated
-    end
+  ruby_version_is ""..."4.2" do
+    deprecated, Warning[:deprecated] = Warning[:deprecated], false
+    alias_method :module_specs_alias_on_kernel, :module_specs_public_method_on_object
+  ensure
+    Warning[:deprecated] = deprecated
+  end
 
+  NATFIXME 'Apply Kernel visibility to methods defined on Object', exception: NameError, message: "undefined method 'module_specs_private_method_on_object_for_kernel_public' for module 'Kernel'" do
     public :module_specs_private_method_on_object_for_kernel_public
     protected :module_specs_public_method_on_object_for_kernel_protected
     private :module_specs_public_method_on_object_for_kernel_private

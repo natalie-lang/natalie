@@ -893,3 +893,17 @@ describe 'Module#method_defined?' do
     child.private_method_defined?(:hidden_example, false).should == true
   end
 end
+
+describe 'Module alias lookup' do
+  it 'warns when an alias uses the fallback to Object' do
+    mod = Module.new
+    operation = -> { mod.alias_method(:description, :to_s) }
+    ruby_version_is ''...'4.1' do
+      operation.call
+    end
+    ruby_version_is '4.1' do
+      operation.should complain(/fallback to Object for alias of 'to_s'/)
+    end
+    mod.method_defined?(:description).should == true
+  end
+end
