@@ -14,6 +14,28 @@ class String
     bit == 1 unless bit.nil?
   end
 
+  def bit_count(
+    offset = (
+      whole = true
+      nil
+    ),
+    length = (
+      omitted = true
+      nil
+    ),
+    lsb_first: true
+  )
+    check_bit_order(lsb_first)
+    return each_byte.sum(&:bit_count) if whole
+    raise ArgumentError, 'no bit length given' if omitted && !offset.is_a?(Range)
+
+    count = 0
+    each_bit_mask(offset, length, omitted, lsb_first, false) do |index, mask|
+      count += (getbyte(index) & mask).bit_count
+    end
+    count
+  end
+
   private def check_bit_order(order)
     unless true.equal?(order) || false.equal?(order)
       raise ArgumentError, "expected true or false as lsb_first: #{order.inspect}"
@@ -24,6 +46,37 @@ class String
     index = Integer.try_convert(index) or raise TypeError, 'expected an Integer'
     raise IndexError, 'bit index out of string' if index.negative?
     index
+  end
+
+  # Visit one byte at a time. The first and last byte may be partial.
+  private def each_bit_mask(offset, length, omitted, lsb_first, writing)
+    check_bit_order(lsb_first)
+    limit = bytesize * 8
+    if offset.is_a?(Range)
+      raise ArgumentError, 'bit length not allowed with a Range' unless omitted
+      first = offset.begin.nil? ? 0 : bit_index(offset.begin)
+      stop = offset.end.nil? ? limit : bit_index(offset.end) + (offset.exclude_end? ? 0 : 1)
+    else
+      first = bit_index(offset)
+      length = omitted ? 1 : Integer.try_convert(length)
+      raise TypeError, 'expected an Integer' unless length
+      raise ArgumentError, 'negative bit length' if length.negative?
+      stop = first + length
+    end
+
+    if writing
+      raise IndexError, 'bit range out of string' if first > limit || stop > limit
+      raise FrozenError, "can't modify frozen String" if frozen?
+    end
+    stop = limit if stop > limit
+    while first < stop
+      shift = first % 8
+      width = [8 - shift, stop - first].min
+      mask = ((1 << width) - 1) << (lsb_first ? shift : 8 - shift - width)
+      yield first / 8, mask
+      first += width
+    end
+    self
   end
 
   private def translate_hash(table, inplace)
