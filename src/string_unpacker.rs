@@ -155,7 +155,7 @@ impl Unpacker {
 
     fn skip_short_count(&mut self, token: &PackToken, consumed: usize) {
         if token.count > 0 && (consumed as i64) < token.count as i64 {
-            self.index = self.index.wrapping_add((token.count as usize).wrapping_sub(consumed));
+            self.index = self.index.saturating_add((token.count as usize).wrapping_sub(consumed)).min(self.length());
         }
     }
 
@@ -566,6 +566,7 @@ impl Unpacker {
             b'u' => self.unpack_uuencoded(),
             b'V' => self.unpack_integers(token, 4, false, true),
             b'v' => self.unpack_integers(token, 2, false, true),
+            b'^' => self.append(Value::from_fixnum(self.index as i64)),
             b'w' => self.unpack_ber(token),
             b'X' => self.move_back(token),
             b'x' => self.move_forward(token),
