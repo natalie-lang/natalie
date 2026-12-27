@@ -115,6 +115,7 @@ class String
   def bitwise_and(other) = b.bitwise_and!(other)
   def bitwise_or(other) = b.bitwise_or!(other)
   def bitwise_xor(other) = b.bitwise_xor!(other)
+  def bitwise_not = b.bitwise_not!
 
   def bitwise_and!(other)
     bitwise_update(other) { |left, right| left & right }
@@ -126,6 +127,12 @@ class String
 
   def bitwise_xor!(other)
     bitwise_update(other) { |left, right| left ^ right }
+  end
+
+  def bitwise_not!
+    raise FrozenError, "can't modify frozen String" if frozen?
+    bytesize.times { |i| setbyte(i, 255 ^ getbyte(i)) }
+    self
   end
 
   private def bitwise_update(other)
