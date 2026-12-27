@@ -430,7 +430,7 @@ fn family(encoding: usize) -> Family {
         5 => Family::Wide { unit: 4, big_endian: true },
         6 => Family::Wide { unit: 2, big_endian: false },
         7 => Family::Wide { unit: 2, big_endian: true },
-        8 | 9 | 57 | EUC_KR | gb18030::ENCODING => Family::MultiByte,
+        SHIFT_JIS | EUC_JP | BIG5 | GB18030 | EUC_KR => Family::MultiByte,
         1 | 2 | 10..=52 => Family::SingleByte,
         53 => Family::Marked { unit: 2 },
         54 => Family::Marked { unit: 4 },
@@ -820,13 +820,17 @@ pub(crate) fn quote_character(string: *mut core::ffi::c_void, offset: &mut usize
     })
 }
 
-pub(crate) const EUC_KR: usize = 59;
 const US_ASCII: usize = 2;
 pub(crate) const UTF_8: usize = 3;
 pub(crate) const UTF_32LE: usize = 4;
 pub(crate) const UTF_32BE: usize = 5;
 pub(crate) const UTF_16LE: usize = 6;
 pub(crate) const UTF_16BE: usize = 7;
+pub(crate) const SHIFT_JIS: usize = 8;
+pub(crate) const EUC_JP: usize = 9;
+const BIG5: usize = 57;
+pub(crate) const GB18030: usize = 58;
+pub(crate) const EUC_KR: usize = 59;
 
 fn encoding_number(encoding: *mut core::ffi::c_void) -> usize {
     crate::string_object::encoding_number(encoding)
@@ -946,11 +950,11 @@ const ENCODING_NAMES: &[(usize, &[&CStr])] = &[
     (24, &[c"IBM865", c"CP865"]),
     (25, &[c"IBM866", c"CP866"]),
     (26, &[c"IBM869", c"CP869"]),
-    (8, &[c"Shift_JIS", c"SJIS"]),
-    (9, &[c"EUC-JP", c"eucJP"]),
+    (SHIFT_JIS, &[c"Shift_JIS", c"SJIS"]),
+    (EUC_JP, &[c"EUC-JP", c"eucJP"]),
     (EUC_KR, &[c"EUC-KR", c"eucKR"]),
-    (57, &[c"Big5", c"CP950"]),
-    (gb18030::ENCODING, &[c"GB18030"]),
+    (BIG5, &[c"Big5", c"CP950"]),
+    (GB18030, &[c"GB18030"]),
     (27, &[c"ISO-8859-1", c"ISO8859-1"]),
     (28, &[c"ISO-8859-2", c"ISO8859-2"]),
     (29, &[c"ISO-8859-3", c"ISO8859-3"]),

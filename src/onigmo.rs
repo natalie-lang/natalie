@@ -107,9 +107,9 @@ fn table() -> [(usize, Onig); 33] {
         (6, &raw const OnigEncodingUTF_16LE),
         (5, &raw const OnigEncodingUTF_32BE),
         (4, &raw const OnigEncodingUTF_32LE),
-        (9, &raw const OnigEncodingEUC_JP),
+        (crate::encoding::EUC_JP, &raw const OnigEncodingEUC_JP),
         (crate::encoding::EUC_KR, &raw const OnigEncodingEUC_KR),
-        (8, &raw const OnigEncodingShift_JIS),
+        (crate::encoding::SHIFT_JIS, &raw const OnigEncodingShift_JIS),
         (42, &raw const OnigEncodingKOI8_R),
         (43, &raw const OnigEncodingKOI8_U),
         (44, &raw const OnigEncodingWindows_1250),
@@ -118,7 +118,7 @@ fn table() -> [(usize, Onig); 33] {
         (47, &raw const OnigEncodingWindows_1253),
         (48, &raw const OnigEncodingWindows_1254),
         (51, &raw const OnigEncodingWindows_1257),
-        (58, gb18030()),
+        (crate::encoding::GB18030, gb18030()),
     ]
 }
 
