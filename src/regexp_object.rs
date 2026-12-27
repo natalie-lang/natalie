@@ -436,6 +436,9 @@ fn regexp_initialize(env: crate::env::EnvRef, regexp: Value, source: Value, opti
     // Option warnings and coercion can freeze or initialize the receiver.
     check_mutable(env, regexp)?;
     compile_into(target, env, pattern, options, encoding)?;
+    if crate::object::value_class(regexp) == regexp_class() {
+        crate::object::nat_rust_freeze_value(regexp);
+    }
     Ok(regexp)
 }
 

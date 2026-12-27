@@ -625,7 +625,7 @@ module Marshal
       object
     end
 
-    def read_regexp(ivars_consumed = nil)
+    def read_regexp(ivars_consumed, klass)
       string = read_string
       options = read_byte
       regexp_ivars = []
@@ -639,7 +639,7 @@ module Marshal
         end
         ivars_consumed[0] = true
       end
-      regexp = Regexp.new(string, options)
+      regexp = klass.new(string, options)
       regexp_ivars.each { |name, value| regexp.instance_variable_set(name, value) }
       regexp
     end
@@ -656,7 +656,10 @@ module Marshal
     def read_user_class(ivars_consumed = nil)
       name = read_value
       klass = find_constant(name)
-      inner = read_value(ivars_consumed, partial: true)
+      # Plain regexps freeze on initialization. Build a subclass directly
+      # so that its instance variables can be restored.
+      regexp_class = klass.is_a?(Class) && klass <= Regexp ? klass : Regexp
+      inner = read_value(ivars_consumed, partial: true, regexp_class: regexp_class)
       if klass == Hash && inner.is_a?(Hash)
         inner.compare_by_identity
         return inner
@@ -678,6 +681,7 @@ module Marshal
           klass.allocate.replace(inner)
         when Regexp
           raise ArgumentError, 'dump format error (user class)' unless klass <= Regexp
+          return inner if inner.class == klass
           klass.new(inner.source, inner.options)
         else
           raise ArgumentError, 'dump format error (user class)'
@@ -791,7 +795,7 @@ module Marshal
       end
     end
 
-    def read_value(ivars_consumed = nil, partial: false)
+    def read_value(ivars_consumed = nil, partial: false, regexp_class: Regexp)
       char = read_byte.chr
       value =
         case char
@@ -843,7 +847,7 @@ module Marshal
             when 'M'
               read_old_module
             when '/'
-              read_regexp(ivars_consumed)
+              read_regexp(ivars_consumed, regexp_class)
             when 'U'
               read_user_marshaled_object_with_allocate
             when 'S'
