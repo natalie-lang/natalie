@@ -302,3 +302,26 @@ describe 'super' do
     -> { TOP_LEVEL_SUPER.call }.should raise_error(NoMethodError, 'super called outside of method')
   end
 end
+
+describe 'super after instance_exec changes self' do
+  it 'uses the original lookup chain and checks the destination class' do
+    mixin =
+      Module.new do
+        attr_accessor :replacement
+
+        def first
+          replacement.instance_exec { super }
+        end
+      end
+    receiver = Class.new(Array) { include mixin }.new
+    receiver << :original
+    receiver.replacement = receiver
+    receiver.first.should == :original
+    ruby_version_is '4.1' do
+      receiver.replacement = [:replacement]
+      receiver.first.should == :replacement
+      receiver.replacement = Object.new
+      -> { receiver.first }.should raise_error(TypeError, /Object \(expected Array\)/)
+    end
+  end
+end

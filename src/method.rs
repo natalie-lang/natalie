@@ -871,9 +871,9 @@ pub(crate) fn nat_rust_invoke_bound_method(
     }
     let args = active.as_ptr().cast_mut();
     let (file, line) = crate::env::env_file_line(env);
-    let mut frame = crate::env::StackEnv::method_frame(references.env, Some(env), method, references.scope, block, file, line);
-    crate::env::set_refinements(frame.as_env(), references.refinements);
     let receiver = references.bound_self.unwrap_or(receiver);
+    let mut frame = crate::env::StackEnv::method_frame(references.env, Some(env), method, receiver, references.scope, block, file, line);
+    crate::env::set_refinements(frame.as_env(), references.refinements);
     let calling_block = block.filter(|&block| crate::block::block_calling_env(block).is_none());
     if let Some(block) = calling_block {
         crate::block::set_block_calling_env(block, Some(env));

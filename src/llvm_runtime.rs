@@ -2333,6 +2333,26 @@ unsafe extern "C" fn nat_llvm_loop_step_checked(
 
 // `super`.
 
+fn check_super_receiver(env: crate::env::EnvRef, receiver: Value, method: crate::method::MethodRef) -> RubyResult<()> {
+    use crate::errors::{raise, Part};
+    let owner = crate::module_object::ModuleRef::expect_ptr(crate::method::method_owner(method));
+    let expected = owner.refined_target().unwrap_or(owner).value();
+    if crate::object::type_of(expected) == crate::object::CLASS && !crate::object::value_is_a(receiver, expected) {
+        return raise(
+            env,
+            c"TypeError",
+            &[
+                Part::Text(b"self has wrong type to call super in this context: "),
+                Part::Display(crate::object::real_class(receiver)),
+                Part::Text(b" (expected "),
+                Part::Display(expected),
+                Part::Text(b")"),
+            ],
+        );
+    }
+    Ok(())
+}
+
 /// Calls the method `super` resolves to from the current method, with the
 /// given arguments and block.
 pub(crate) fn call_super(
@@ -2343,11 +2363,17 @@ pub(crate) fn call_super(
     payload: &mut u64,
 ) -> Status {
     use crate::errors::{raise, Part};
-    let Some(current) = crate::env::nat_rust_env_current_method(Some(env)) else {
+    let Some((current, original_self)) = crate::env::current_method_and_receiver(env) else {
         let outcome: RubyResult<Value> = raise(env, c"NoMethodError", &[Part::Text(b"super called outside of method")]);
         return write_value_outcome(outcome, payload);
     };
-    let mut lookup = crate::method::SuperLookup { env, class: crate::object::dispatch_class(receiver), name: null_mut() };
+    let switched = receiver.to_bits() != original_self.to_bits();
+    if switched {
+        if let Err(exit) = check_super_receiver(env, receiver, current) {
+            return write_value_outcome(Err(exit), payload);
+        }
+    }
+    let mut lookup = crate::method::SuperLookup { env, class: crate::object::dispatch_class(original_self), name: null_mut() };
     let method = match crate::method::resolve_super(&mut lookup, current) {
         Ok(method) => method,
         Err(exit) => return write_value_outcome(Err(exit), payload),
@@ -2372,6 +2398,12 @@ pub(crate) fn call_super(
         })();
         return write_value_outcome(outcome, payload);
     };
+    // A module can be mixed into unrelated classes. Validate the actual destination too.
+    if switched {
+        if let Err(exit) = check_super_receiver(env, receiver, method) {
+            return write_value_outcome(Err(exit), payload);
+        }
+    }
     args.drop_empty_keywords();
     crate::method::nat_rust_invoke_bound_method(env, receiver, method, args, block, payload)
 }
