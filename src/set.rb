@@ -183,7 +183,8 @@ class Set
   end
 
   def eql?(other)
-    self.class == other.class && compare_by_identity? == other.compare_by_identity? && @data == other.instance_variable_get(:@data)
+    self.class == other.class && compare_by_identity? == other.compare_by_identity? &&
+      @data == other.instance_variable_get(:@data)
   end
 
   def flatten_merge(other, ids = Set.new)
@@ -371,12 +372,7 @@ class Set
 end
 
 module Enumerable
-  def to_set(klass = (klass_not_given = true; Set), &block)
-    warn('warning: passing arguments to Enumerable#to_set is deprecated') unless klass_not_given
-    if block
-      klass.new(map(&block))
-    else
-      klass.new(self)
-    end
+  def to_set(&block)
+    Set.new(block ? map(&block) : self)
   end
 end
