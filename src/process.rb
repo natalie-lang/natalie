@@ -188,7 +188,10 @@ module Process
         rust_call!('nat_rust_process_kill', number, pid)
       end
     end
-    raise SignalException, signal if signal_self
+    if signal_self
+      exception = number == Signal.list['INT'] ? Interrupt : SignalException
+      Thread.main.raise(exception.new(number))
+    end
     pids.size
   end
 
