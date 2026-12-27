@@ -331,6 +331,7 @@ class Dir
 
   def each
     return enum_for(:each) { nil } unless block_given?
+    rewind
     while (name = read)
       yield name
     end

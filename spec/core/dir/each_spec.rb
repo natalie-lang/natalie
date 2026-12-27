@@ -36,16 +36,14 @@ describe "Dir#each" do
   end
 
   it "returns the same result when called repeatedly" do
-    NATFIXME 'returns the same result when called repeatedly', exception: SpecFailedException do
-      a = []
-      @dir.each {|dir| a << dir}
+    a = []
+    @dir.each {|dir| a << dir}
 
-      b = []
-      @dir.each {|dir| b << dir}
+    b = []
+    @dir.each {|dir| b << dir}
 
-      a.sort.should == b.sort
-      a.sort.should == DirSpecs.expected_paths
-    end
+    a.sort.should == b.sort
+    a.sort.should == DirSpecs.expected_paths
   end
 
   describe "when no block is given" do
