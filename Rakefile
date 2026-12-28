@@ -414,6 +414,8 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
       patches.each { |path| sh 'patch', File.join(staged, path), "#{source}-patches/#{File.basename(path)}.patch" }
 
       args = []
+      # mkmf probes do not link the Natalie runtime that provides rb_reg_onig_match.
+      args << '--with-cppflags=-DHAVE_RB_REG_ONIG_MATCH' if name == 'strscan'
       if name == 'openssl'
         require_relative 'lib/natalie/compiler/native_build/pkg_config'
         pkg_config = Natalie::Compiler::NativeBuild::PkgConfig
@@ -551,11 +553,11 @@ DEFAULT_GEMS = {
   'strscan' =>
     stage_native_default_gem(
       'strscan',
-      %w[strscan/strscan.rb strscan.natext strscan.a],
+      %w[strscan.rb strscan/strscan.rb strscan.natext strscan.a],
       extensions: {
-        'ext/strscan' => %w[strscan/strscan],
+        'ext/strscan' => [],
       },
-      patches: %w[ext/strscan/strscan.c],
+      patches: [],
       headers: %w[build/onigmo/include/onigmo.h],
     ),
   'zlib' =>

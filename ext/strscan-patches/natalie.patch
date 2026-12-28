@@ -1,0 +1,7 @@
+--- a/lib/strscan.rb
++++ b/lib/strscan.rb
+@@ -4,2 +4,2 @@
+-when 'ruby'
+-  require 'strscan.so'
++when 'natalie'
++  require_relative 'strscan.natext'
