@@ -27,21 +27,15 @@ describe "Exception#backtrace" do
   end
 
   it "includes the name of the method from where self raised in the first element" do
-    NATFIXME 'includes the name of the method from where self raised in the first element', exception: SpecFailedException do
-      @backtrace.first.should =~ /in [`'](?:ExceptionSpecs::Backtrace\.)?backtrace'/
-    end
+    @backtrace.first.should =~ /in [`'](?:ExceptionSpecs::Backtrace\.)?backtrace'/
   end
 
   it "includes the filename of the location immediately prior to where self raised in the second element" do
-    NATFIXME 'includes the filename of the location immediately prior to where self raised in the second', exception: SpecFailedException do
-      @backtrace[1].should =~ /backtrace_spec\.rb/
-    end
+    @backtrace[1].should =~ /backtrace_spec\.rb/
   end
 
   it "includes the line number of the location immediately prior to where self raised in the second element" do
-    NATFIXME 'includes the line number of the location immediately prior to where self raised in the sec', exception: SpecFailedException do
-      @backtrace[1].should =~ /:6(:in )?/
-    end
+    @backtrace[1].should =~ /:6(:in )?/
   end
 
   ruby_version_is ""..."3.4" do

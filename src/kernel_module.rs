@@ -109,7 +109,8 @@ pub(crate) fn nat_rust_kernel_raise(env: crate::env::EnvRef, args: &crate::args:
     let current = current_exception(env);
     let outcome = (|| {
         let (exception, cause) = unsafe { nat_rust_create_exception_for_raise(env, args, current) }?;
-        crate::env::raise_exception_with_cause(env, exception, cause)
+        // Kernel#raise reports the Ruby caller as the origin of the exception.
+        crate::env::raise_exception_with_cause(crate::env::caller_environment(env).unwrap_or(env), exception, cause)
     })();
     outcome
 }
