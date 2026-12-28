@@ -212,6 +212,7 @@ int rb_type(VALUE value);
 #define NUM2USHORT(value) rb_num2ushort(value)
 #define NUM2LL(value) ((long long)nat_c_to_long(value))
 #define NUM2TIMET(value) ((time_t)NUM2LL(value))
+#define TIMET2NUM(value) LL2NUM(value)
 #define NUM2ULL(value) rb_num2ull(value)
 unsigned long rb_num2ulong(VALUE value);
 unsigned int rb_num2uint(VALUE value);
