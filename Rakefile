@@ -530,7 +530,7 @@ DEFAULT_GEMS = {
         'ext/json/ext/parser' => %w[json/common],
         'ext/json/ext/generator' => %w[json/common json/ext/generator/state],
       },
-      patches: %w[lib/json/common.rb ext/json/ext/parser/parser.c],
+      patches: [],
     ),
   'openssl' =>
     stage_native_default_gem(
