@@ -1671,7 +1671,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/proc/refined_spec.rb
 - [-] core/proc/ruby2_keywords_spec.rb
 - [-] core/proc/source_location_spec.rb
-- [ ] core/proc/source_range_spec.rb
+- [x] core/proc/source_range_spec.rb
 - [ ] core/proc/syntax_tree_spec.rb
 - [x] core/proc/to_proc_spec.rb
 - [x] core/proc/to_s_spec.rb
@@ -1931,7 +1931,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### core/ruby/source_range
 
-- [ ] core/ruby/source_range/inspect_spec.rb
+- [x] core/ruby/source_range/inspect_spec.rb
 
 ### core/set
 

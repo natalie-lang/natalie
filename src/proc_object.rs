@@ -270,6 +270,18 @@ pub(crate) fn new_source_range(env: crate::env::EnvRef, range: Option<&'static c
     )
 }
 
+crate::rust_method::rust_method!(nat_rust_proc_source_range, |env, proc, _, _, _| {
+    let Some(block) = proc_block(proc) else { return Ok(Value::NIL) };
+    let parts = crate::block::block_method_parts(block);
+    let range = if parts.from_method {
+        // Method#to_proc wraps the original Method in a native trampoline.
+        crate::method_object::source_range(crate::env::env_variable(parts.env, 0))
+    } else {
+        crate::env::source_range(parts.env)
+    };
+    new_source_range(env, range)
+});
+
 crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, _| {
     let parts = parts(proc);
     if parts.file.is_null() {
