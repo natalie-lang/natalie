@@ -962,6 +962,10 @@ pub(crate) fn in_refined_scope(env: EnvRef) -> bool {
     refinements(env).is_some_and(|active| crate::object::value_is_frozen(active.value()))
 }
 
+pub(crate) fn source_range(closure: EnvRef) -> Option<&'static SourceRange> {
+    unsafe { (*nat_rust_env_references(closure)).compiled }?.1
+}
+
 pub(crate) fn is_compiled_closure(closure: EnvRef) -> bool {
     unsafe { (*nat_rust_env_references(closure)).compiled.is_some() }
 }
