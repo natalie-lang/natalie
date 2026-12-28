@@ -2136,7 +2136,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/string/to_r_spec.rb
 - [x] core/string/to_s_spec.rb
 - [-] core/string/to_str_spec.rb
-- [-] core/string/to_sym_spec.rb
+- [x] core/string/to_sym_spec.rb
 - [x] core/string/tr_s_spec.rb
 - [x] core/string/tr_spec.rb
 - [-] core/string/try_convert_spec.rb
