@@ -140,8 +140,8 @@ child because reading it may execute Ruby. Gem activation, changes to
 
 The helper reports the first mismatch or completes the batch, then exits.
 The compiler retains the tentative resolutions and locks on success and
-restores its original state on failure. An installed `ostruct` that wins over
-the bundled version is one example of a change that invalidates the archive.
+restores its original state on failure. An installed `pp` that wins over
+the default version is one example of a change that invalidates the archive.
 
 ## Inspecting the cache
 

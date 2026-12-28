@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 class StringIO
-  VERSION = "3.2.0"
+  VERSION = "3.2.3"
 
   include Enumerable
 

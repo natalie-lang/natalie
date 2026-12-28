@@ -2,6 +2,14 @@ require_relative '../spec_helper'
 require 'tmpdir'
 
 describe 'Process' do
+  it 'preserves the original program name after $0 changes' do
+    original = $0
+    $0 = 'renamed'
+    Process.argv0.should.equal?(original)
+  ensure
+    $0 = original
+  end
+
   it 'rejects embedded null bytes in user and group names' do
     name = "natalie-test-nonexistent\0suffix"
     -> { Process.uid = name }.should raise_error(ArgumentError, 'string contains null byte')

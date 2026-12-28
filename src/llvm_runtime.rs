@@ -790,6 +790,8 @@ unsafe extern "C" fn nat_llvm_set_zero(env: crate::env::EnvRef, path: *const c_c
         let object = Value::from_bits(global.class(crate::object::BuiltinClass::Object) as u64);
         let _lock = crate::gc::GcLock::new();
         crate::constant::nat_rust_assign_constant_locked(None, object, constant.to_bits() as *mut c_void, binding)?;
+        crate::object::nat_rust_freeze_value(value);
+        global.set_argv0(value);
         crate::global_env::write_global_variable(env, name, value)
     })();
     value_or_abort(outcome);

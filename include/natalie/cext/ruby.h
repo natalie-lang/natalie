@@ -143,6 +143,7 @@ void rb_gc_unregister_address(VALUE *value);
 #define TypedData_Wrap_Struct(klass, descriptor, pointer) nat_c_data_wrap((klass), (descriptor), (pointer))
 #define DATA_PTR(value) (*nat_c_data_pointer(value))
 #define RTYPEDDATA_DATA(value) DATA_PTR(value)
+#define RTYPEDDATA_GET_DATA(value) RTYPEDDATA_DATA(value)
 VALUE rb_data_typed_object_zalloc(VALUE klass, size_t size, const rb_data_type_t *type);
 
 #define Qundef ((VALUE)6)
@@ -211,6 +212,7 @@ int rb_type(VALUE value);
 #define NUM2USHORT(value) rb_num2ushort(value)
 #define NUM2LL(value) ((long long)nat_c_to_long(value))
 #define NUM2TIMET(value) ((time_t)NUM2LL(value))
+#define TIMET2NUM(value) LL2NUM(value)
 #define NUM2ULL(value) rb_num2ull(value)
 unsigned long rb_num2ulong(VALUE value);
 unsigned int rb_num2uint(VALUE value);

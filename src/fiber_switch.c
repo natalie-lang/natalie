@@ -2,6 +2,9 @@
 // coroutine, reading its user data) and the AddressSanitizer stack-switch
 // hooks, so Rust never depends on those layouts or on how it was built.
 #define MINICORO_IMPL
+// Map stacks separately so short-lived enumerator fibers don't leave
+// megabyte-sized, zero-filled allocations in the process heap.
+#define MCO_USE_VMEM_ALLOCATOR
 #include "minicoro/minicoro.h"
 
 #include <stdbool.h>

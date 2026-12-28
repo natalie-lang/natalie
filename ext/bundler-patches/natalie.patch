@@ -118,13 +118,3 @@
            File.open(gemfile, "wb") do |destination|
              IO.copy_stream(template, destination)
            end
---- a/lib/bundler/vendor/connection_pool/lib/connection_pool.rb
-+++ b/lib/bundler/vendor/connection_pool/lib/connection_pool.rb
-@@ -45,6 +45,6 @@
-     Wrapper.new(options, &block)
-   end
-
--  if Process.respond_to?(:fork)
-+  if Process.respond_to?(:fork) && defined?(ObjectSpace::WeakMap)
-     INSTANCES = ObjectSpace::WeakMap.new
-     private_constant :INSTANCES

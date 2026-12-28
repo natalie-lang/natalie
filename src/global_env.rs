@@ -106,6 +106,7 @@ pub(crate) struct GlobalEnvData {
     global_variables: AtomicPtr<c_void>,
     classes: [AtomicPtr<c_void>; CLASS_COUNT],
     main_obj: AtomicPtr<c_void>,
+    argv0: AtomicU64,
     main_env: AtomicPtr<c_void>,
     files: AtomicPtr<c_void>,
     method_cache_version: AtomicU64,
@@ -120,6 +121,7 @@ impl GlobalEnvData {
             global_variables: AtomicPtr::new(null_mut()),
             classes: [const { AtomicPtr::new(null_mut()) }; CLASS_COUNT],
             main_obj: AtomicPtr::new(null_mut()),
+            argv0: AtomicU64::new(Value::NIL.to_bits()),
             main_env: AtomicPtr::new(null_mut()),
             files: AtomicPtr::new(null_mut()),
             method_cache_version: AtomicU64::new(0),
@@ -139,6 +141,14 @@ impl GlobalEnvData {
         if let Some(slot) = self.classes.get(index as usize) {
             slot.store(class, Relaxed);
         }
+    }
+
+    pub(crate) fn argv0(&self) -> Value {
+        Value::from_bits(self.argv0.load(Relaxed))
+    }
+
+    pub(crate) fn set_argv0(&self, value: Value) {
+        self.argv0.store(value.to_bits(), Relaxed);
     }
 
     pub(crate) fn main_obj(&self) -> *mut c_void {
@@ -234,7 +244,7 @@ struct GlobalEnvCell {
 
 const _: () = assert!(core::mem::offset_of!(GlobalEnvCell, data) == 8);
 const GLOBAL_ENV_SIZE: usize = core::mem::size_of::<GlobalEnvCell>();
-const _: () = assert!(core::mem::size_of::<GlobalEnvData>() == 48 + CLASS_COUNT * 8);
+const _: () = assert!(core::mem::size_of::<GlobalEnvData>() == 56 + CLASS_COUNT * 8);
 
 static GLOBAL_ENV: core::sync::atomic::AtomicPtr<c_void> = core::sync::atomic::AtomicPtr::new(null_mut());
 
@@ -284,6 +294,7 @@ pub(crate) unsafe fn trace_global_env(cell: *const c_void, visitor: *mut c_void)
     for class in &data.classes {
         unsafe { crate::nat_rust_visit_cell(visitor, class.load(Relaxed)) };
     }
+    unsafe { crate::nat_rust_visit_value(visitor, data.argv0()) };
     unsafe { crate::nat_rust_visit_cell(visitor, data.main_obj()) };
     unsafe { crate::nat_rust_visit_cell(visitor, crate::gc::cell_ptr(data.main_env())) };
 }

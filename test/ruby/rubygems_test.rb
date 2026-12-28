@@ -332,11 +332,11 @@ class RubyGemsTest < Minitest::Test
       assert_equal 'miss: feature lookup changed ("rbconfig")', event
       assert_equal File.realpath(File.join(dir, 'rbconfig.rb')), File.realpath(JSON.parse(details).fetch('actual'))
 
-      install_gem(dir, 'ostruct', '99.0', 'class OpenStruct; end')
-      code = "require 'rubygems'; require 'ostruct'; puts Gem.loaded_specs.fetch('ostruct').version"
+      install_gem(dir, 'pp', '99.0', 'class PP; end')
+      code = "require 'rubygems'; require 'pp'; puts Gem.loaded_specs.fetch('pp').version"
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
-      assert_includes File.readlines(trace, chomp: true), 'miss: gem resolution changed ("ostruct")'
+      assert_includes File.readlines(trace, chomp: true), 'miss: gem resolution changed ("pp")'
       assert_equal "99.0\n", stdout
     end
   end
@@ -555,7 +555,7 @@ class RubyGemsTest < Minitest::Test
       RUBY
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
-      assert_equal "true\n[[\"0.1.4\", false], [\"3.3.7\", false]]\n[2, 3, 5, 7]\n\"apples\"\n", stdout
+      assert_equal "true\n[[\"0.1.4\", false], [\"3.4.0\", false]]\n[2, 3, 5, 7]\n\"apples\"\n", stdout
     end
   end
 

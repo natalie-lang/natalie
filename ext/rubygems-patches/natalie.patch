@@ -1,21 +1,14 @@
 --- a/lib/rubygems.rb
 +++ b/lib/rubygems.rb
-@@ -303,7 +303,8 @@
-       Gem.load_bundler_extensions(spec.version) if spec.full_require_paths.include?(require_path)
-     end
-
+@@ -321 +321,2 @@
 -    load spec.bin_file(exec_name)
 +    path = spec.bin_file(exec_name)
 +    TOPLEVEL_BINDING.eval("load #{path.dump}", path)
-   end
-
-   ##
-@@ -685,23 +685,10 @@
-   # warnings in platform constants
-
-   def self.load_bundler_extensions(version)
+@@ -703 +704,2 @@
 -    return unless version <= Gem::Version.create("2.6.9")
--
++    # Legacy Bundler extensions cannot be loaded dynamically in an AOT executable.
++    return if version > Gem::Version.create("2.6.9")
+@@ -705,15 +707 @@
 -    previous_platforms = {}
 -
 -    platform_const_list = ["JAVA", "MSWIN", "MSWIN64", "MINGW", "X64_MINGW_LEGACY", "X64_MINGW", "UNIVERSAL_MINGW", "WINDOWS", "X64_LINUX", "X64_LINUX_MUSL"]
@@ -31,26 +24,11 @@
 -      Gem::Platform.send(:remove_const, platform) if Gem::Platform.const_defined?(platform)
 -      Gem::Platform.const_set(platform, previous_platforms[platform])
 -    end
-+    # Legacy Bundler extensions cannot be loaded dynamically in an AOT executable.
-+    return if version > Gem::Version.create("2.6.9")
-+
 +    raise LoadError, "Natalie does not support legacy Bundler extensions"
-   end
-
-   ##
-@@ -1198,7 +1198,7 @@
-
-     ENV["BUNDLE_GEMFILE"] ||= File.expand_path(path)
-     require_relative "rubygems/user_interaction"
+@@ -1250 +1238 @@
 -    require "bundler"
 +    raise LoadError, "Require bundler before calling Gem.use_gemdeps" unless defined?(Bundler)
-     begin
-       Gem::DefaultUserInteraction.use_ui(ui) do
-         Bundler.ui.silence do
-@@ -1448,27 +1448,8 @@
-   raise e.class, msg
- end
-
+@@ -1509,9 +1497,2 @@
 -begin
 -  # Defaults the Ruby implementation wants to provide for RubyGems
 -  require "rubygems/defaults/#{RUBY_ENGINE}"
@@ -62,27 +40,21 @@
 -Gem::Specification.load_defaults
 +# Natalie resolves and activates installed gems while compiling the program.
 +require "rubygems/defaults/natalie"
-
- require_relative "rubygems/core_ext/kernel_gem"
-
+@@ -1521,11 +1501,0 @@
 -path = File.join(__dir__, "rubygems/core_ext/kernel_require.rb")
--# When https://bugs.ruby-lang.org/issues/17259 is available, there is no need to override Kernel#warn
--if RUBY_ENGINE == "truffleruby" ||
--   RUBY_ENGINE == "ruby"
--  file = "<internal:#{path}>"
--else
--  require_relative "rubygems/core_ext/kernel_warn"
--  file = path
--end
--eval File.read(path), nil, file
+-# Kernel#warn(uplevel:) skips frames from <internal: files ([Feature #17259]),
+-# so warnings raised while requiring point at the caller instead of RubyGems.
+-eval File.read(path), nil, "<internal:#{path}>"
 -
+-# bundler/setup has to run before error_highlight, did_you_mean and
+-# syntax_suggest are loaded, so that the Gemfile controls their versions
+-# ([Bug #19089]). Ruby 4.1 autoloads them ([Feature #21951]) and deletes this
+-# variable while loading RubyGems, so this can go once 4.1 is the oldest
+-# supported version.
 -require ENV["BUNDLER_SETUP"] if ENV["BUNDLER_SETUP"] && !defined?(Bundler)
 --- a/lib/rubygems/specification.rb
 +++ b/lib/rubygems/specification.rb
-@@ -164,21 +164,6 @@
-     version: nil,
-   }.freeze
-
+@@ -167,15 +166,0 @@
 -  # rubocop:disable Style/MutableConstant
 -  INITIALIZE_CODE_FOR_DEFAULTS = {} # :nodoc:
 -  # rubocop:enable Style/MutableConstant
@@ -98,54 +70,33 @@
 -    end
 -  end
 -
-   @@attributes = @@default_value.keys.sort_by(&:to_s)
-   @@array_attributes = @@default_value.select {|_k,v| v.is_a?(Array) }.keys
-   @@nil_attributes, @@non_nil_attributes = @@default_value.keys.partition do |k|
-@@ -1086,15 +1071,19 @@
-   def self.load(file)
-     return unless file
-
+@@ -1125,0 +1111,6 @@
 +    loader = Gem.natalie_gemspec_loader
 +    unless loader
 +      path = File.expand_path(file)
 +      return specification_record.all.find {|spec| spec.loaded_from == path }
 +    end
 +
-     spec = @load_cache_mutex.synchronize { @load_cache[file] }
-     return spec if spec
-
-     return unless File.file?(file)
-
+@@ -1131,2 +1121,0 @@
 -    code = Gem.open_file(file, "r:UTF-8:-", &:read)
 -
-     begin
+@@ -1134 +1123 @@
 -      spec = eval code, binding, file
 +      spec = loader.call(File.expand_path(file))
-
-       if Gem::Specification === spec
-         spec.loaded_from = File.expand_path file.to_s
-@@ -1235,7 +1224,15 @@
-   # Keeps track of all currently known specifications
-
-   def self.specification_record
--    @specification_record ||= Gem::SpecificationRecord.new(dirs)
+@@ -1277,3 +1266,9 @@
+-    @specification_record ||= Gem::SpecificationRecord.new(
+-      Gem::SpecificationRecord.dirs_with_abi(dirs)
+-    )
 +    @specification_record ||= begin
 +      if Gem.natalie_gemspec_loader
-+        Gem::SpecificationRecord.new(dirs)
++        Gem::SpecificationRecord.new(Gem::SpecificationRecord.dirs_with_abi(dirs))
 +      else
 +        record = Gem::SpecificationRecord.new([])
 +        record.all = Natalie::DefaultGems.specs.reject { |spec| Gem.loaded_specs.key?(spec.name) } + Gem.loaded_specs.values
 +        record
 +      end
 +    end
-   end
-
-   # DOC: This method needs documented or nodoc'd
-@@ -1920,20 +1917,6 @@
-     @installed_by_version ||= nil
-     yaml_initialize coder.tag, coder.map
-   end
--
+@@ -1966,14 +1960,0 @@
 -  eval <<-RUBY, binding, __FILE__, __LINE__ + 1
 -    # frozen_string_literal: true
 -
@@ -159,87 +110,50 @@
 -    end
 -    private :set_not_nil_attributes_to_default_values
 -  RUBY
-
-   ##
-   # Specification constructor. Assigns the default values to the attributes
-@@ -1950,7 +1933,8 @@
-     @original_platform = nil
-     @installed_by_version = nil
-
+-
+@@ -1996,2 +1977,3 @@
 -    set_nil_attributes_to_nil
 -    set_not_nil_attributes_to_default_values
 +    @@default_value.each do |key, value|
 +      instance_variable_set(:"@#{key}", value.dup)
 +    end
-
-     @new_platform = Gem::Platform::RUBY
 --- a/lib/rubygems/installer.rb
 +++ b/lib/rubygems/installer.rb
-@@ -188,7 +188,7 @@
-
-     File.open generated_bin, "rb" do |io|
-       line = io.gets
+@@ -197 +197 @@
 -      shebang = /^#!.*ruby/o
 +      shebang = /^#!.*(?:ruby|natalie)/o
-
-       # TruffleRuby uses a bash prelude in default launchers
-       if load_relative_enabled? || RUBY_ENGINE == "truffleruby"
-@@ -598,10 +598,12 @@
-   # installation.
-
-   def ensure_loadable_spec
--    ruby = spec.to_ruby_for_cache
+@@ -635 +635,2 @@
+-    spec = self.spec
 +    loader = Gem.natalie_gemspec_loader
 +    raise Gem::InstallError, "Validating an installed gem requires Natalie's gemspec loader" unless loader
-
-     begin
--      eval ruby
+@@ -638 +639,2 @@
+-      eval spec.to_ruby_for_cache
 +      spec.installed_by_version = Gem.rubygems_version
 +      loader.validate(spec.to_ruby_for_cache)
-     rescue StandardError, SyntaxError => e
-       raise Gem::InstallError,
-             "The specification for #{spec.full_name} is corrupt (#{e.class})"
-@@ -728,7 +729,7 @@
-       # The application '#{spec.name}' is installed as part of a gem, and
-       # this file is here to facilitate running it.
-       #
-
+@@ -763 +765 @@
 -      require 'rubygems'
 +      require 'rubygems/natalie_executable'
-       #{gemdeps_load(spec.name)}
-       version = "#{Gem::Requirement.default_prerelease}"
-@@ -899,7 +900,7 @@
-     verify_gem_home
-
-     # The name and require_paths must be verified first, since it could contain
--    # ruby code that would be eval'ed in #ensure_loadable_spec
+@@ -931,0 +934,2 @@
++    # The name and require_paths must be verified first, since it could contain
 +    # Ruby code that would run in #ensure_loadable_spec
-     verify_spec
-
-     ensure_loadable_spec
 --- a/lib/rubygems/resolver/activation_request.rb
 +++ b/lib/rubygems/resolver/activation_request.rb
-@@ -105,7 +105,9 @@
-     else
-       this_spec = full_spec
-
+@@ -108 +108,3 @@
 -      Gem::Specification.any? do |s|
 +      Gem::Specification.stubs.any? do |stub|
 +        next false unless stub.name == this_spec.name
 +        s = stub.to_spec
-         s == this_spec && s.base_dir == this_spec.base_dir
-       end
-     end
 --- a/lib/rubygems/specification_record.rb
 +++ b/lib/rubygems/specification_record.rb
-@@ -76,8 +76,8 @@
-     # Adds +spec+ to the record, keeping the collection properly sorted.
-
-     def add_spec(spec)
+@@ -117 +117 @@
 -      return if all.include? spec
 +      return if stubs.any? { |stub| stub.name == spec.name && stub.to_spec == spec }
-
+@@ -119 +119 @@
 -      all << spec
 +      @all << spec if @all && !@all.equal?(stubs)
-       stubs << spec
-       (@stubs_by_name[spec.name] ||= []) << spec
+--- a/lib/rubygems/request_set.rb
++++ b/lib/rubygems/request_set.rb
+@@ -349,2 +349 @@
+-    require "bundler"
+-    require "bundler/lockfile_parser"
++    raise LoadError, "Require bundler before loading a lockfile" unless defined?(Bundler::LockfileParser)
