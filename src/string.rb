@@ -32,6 +32,29 @@ class String
     end
   end
 
+  def bit_index(bit, offset = 0, length = (omitted = true), lsb_first: true)
+    check_bit_order(lsb_first)
+    bit = Integer.try_convert(bit) or raise TypeError, 'expected an Integer'
+    raise ArgumentError, "expected 0 or 1 as bit: #{bit}" unless bit == 0 || bit == 1
+
+    if omitted && !offset.is_a?(Range)
+      first = bit_offset(offset)
+    else
+      first, stop = bit_bounds(offset, length, omitted)
+    end
+    limit = bytesize * 8
+    invert = bit.zero? ? 0xff : 0
+    each_bit_mask(first, [stop || limit, limit].min, lsb_first) do |index, mask|
+      matches = (getbyte(index) ^ invert) & mask
+      next if matches.zero?
+
+      # Isolate the lowest set bit for LSB-first, or use the highest for MSB-first.
+      offset = lsb_first ? (matches & -matches).bit_length - 1 : 8 - matches.bit_length
+      return index * 8 + offset
+    end
+    nil
+  end
+
   def bit_set?(index, lsb_first: true)
     check_bit_order(lsb_first)
     bit = single_bit(index, lsb_first)
