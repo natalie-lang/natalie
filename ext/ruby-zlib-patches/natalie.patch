@@ -21,8 +21,6 @@
 -	rb_obj_reveal(dst, rb_cString);
 @@ -1158 +1147,0 @@
 -	rb_obj_hide(old_input); /* for GVL release and later recycle */
-@@ -2481,0 +2471 @@
-+    rb_econv_close(gz->ec);
 @@ -2544 +2534,2 @@
 -	gz->ec = rb_econv_open_opts(gz->enc2->name, gz->enc->name,
 +	gz->ec = NULL;
