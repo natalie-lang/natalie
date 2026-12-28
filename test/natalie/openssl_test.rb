@@ -881,11 +881,17 @@ describe 'OpenSSL::SSL::SSLSocket' do
       context.setup.should be_nil
     end
 
-    it 'raises a TypeError if the first argument is not an IO object' do
-      -> { OpenSSL::SSL::SSLSocket.new(42) }.should raise_error(
-                   TypeError,
-                   'wrong argument type Integer (expected File)',
-                 )
+    if OpenSSL::VERSION >= '4.1.0'
+      it 'accepts a non-IO object at initialization' do
+        OpenSSL::SSL::SSLSocket.new(42).io.should == 42
+      end
+    else
+      it 'raises a TypeError if the first argument is not an IO object' do
+        -> { OpenSSL::SSL::SSLSocket.new(42) }.should raise_error(
+                     TypeError,
+                     'wrong argument type Integer (expected File)',
+                   )
+      end
     end
 
     it 'raises a TypeError if the second argument is not an SSLContext object' do
