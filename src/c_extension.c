@@ -2327,6 +2327,9 @@ void *nat_c_alloc_tmp(VALUE *owner, size_t count, size_t size) {
 }
 
 void nat_c_free_tmp(VALUE *owner) {
+    // Extensions can call ALLOCV_END even when a local buffer was sufficient.
+    if (!RTEST(*owner))
+        return;
     WrappedData *wrapped = nat_c_extension_data(*owner);
     free(wrapped->data);
     wrapped->data = NULL;
