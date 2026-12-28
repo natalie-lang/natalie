@@ -1663,12 +1663,12 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/proc/element_reference_spec.rb
 - [x] core/proc/eql_spec.rb
 - [x] core/proc/equal_value_spec.rb
-- [ ] core/proc/hash_spec.rb
+- [x] core/proc/hash_spec.rb
 - [x] core/proc/inspect_spec.rb
 - [-] core/proc/lambda_spec.rb
 - [ ] core/proc/new_spec.rb
 - [x] core/proc/parameters_spec.rb
-- [ ] core/proc/refined_spec.rb
+- [x] core/proc/refined_spec.rb
 - [-] core/proc/ruby2_keywords_spec.rb
 - [-] core/proc/source_location_spec.rb
 - [ ] core/proc/source_range_spec.rb

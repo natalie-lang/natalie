@@ -860,11 +860,13 @@ gen.rust_binding('ObjectSpace::WeakMap', 'size', 'nat_rust_weak_map_size', argc:
 gen.rust_binding('ObjectSpace::WeakMap', 'inspect', 'nat_rust_weak_map_inspect', argc: 0)
 
 gen.rust_binding('Proc', '==', 'nat_rust_proc_eq', argc: 1, aliases: ['eql?'])
+gen.rust_binding('Proc', 'hash', 'nat_rust_proc_hash', argc: 0)
 gen.rust_binding('Proc', 'initialize', 'nat_rust_proc_initialize', argc: 0, pass_block: true)
 gen.rust_binding('Proc', 'binding', 'nat_rust_proc_binding', argc: 0)
 gen.rust_binding('Proc', 'arity', 'nat_rust_proc_arity', argc: 0)
 gen.rust_binding('Proc', 'call', 'nat_rust_proc_call_method', argc: :any, pass_block: true, aliases: ['[]', '===', 'yield'])
 gen.rust_binding('Proc', 'lambda?', 'nat_rust_proc_lambda_p', argc: 0)
+gen.rust_binding('Proc', 'refined', 'nat_rust_proc_refined', argc: :any)
 gen.rust_binding('Proc', 'parameters', 'nat_rust_proc_parameters', argc: 0, kwargs: [:lambda])
 gen.rust_binding('Proc', 'ruby2_keywords', 'nat_rust_proc_ruby2_keywords', argc: 0)
 gen.rust_binding('Proc', 'source_location', 'nat_rust_proc_source_location', argc: 0)

@@ -7,9 +7,10 @@ pub(crate) struct BlockReferences {
     env: crate::env::EnvRef,
     calling_env: Option<crate::env::EnvRef>,
     receiver: Value,
+    refinement_key: Option<crate::object::Gc<crate::ArrayObject>>,
 }
 
-const _: () = assert!(core::mem::size_of::<BlockReferences>() <= 24);
+const _: () = assert!(core::mem::size_of::<BlockReferences>() <= 32);
 const _: () = assert!(core::mem::align_of::<BlockReferences>() <= 8);
 
 pub(crate) fn block_receiver(block: BlockRef) -> Value {
@@ -24,6 +25,9 @@ pub(crate) unsafe fn nat_rust_trace_block_references(references: *const BlockRef
     let references = unsafe { &*references };
     unsafe { nat_rust_visit_cell(visitor, references.env.as_void()) };
     unsafe { nat_rust_visit_cell(visitor, crate::gc::cell_ptr(references.calling_env)) };
+    if let Some(key) = references.refinement_key {
+        unsafe { nat_rust_visit_value(visitor, key.value()) };
+    }
     unsafe { nat_rust_visit_value(visitor, references.receiver) }
 }
 
@@ -133,7 +137,6 @@ pub(crate) fn sized_enumerator(
 #[repr(C)]
 pub(crate) struct BlockData {
     references: BlockReferences,
-    function: *const c_void,
     checked_function: Option<crate::method::CheckedMethodFn>,
     arity: core::ffi::c_int,
     block_type: u8,
@@ -165,8 +168,7 @@ fn allocate_block(
 ) -> BlockRef {
     crate::gc::allocate_cell::<BlockCell>(|cell| unsafe {
         core::ptr::addr_of_mut!((*cell).data).write(BlockData {
-            references: BlockReferences { env, calling_env: None, receiver },
-            function: core::ptr::null(),
+            references: BlockReferences { env, calling_env: None, receiver, refinement_key: None },
             checked_function: Some(function),
             arity,
             block_type: 0,
@@ -242,6 +244,28 @@ pub(crate) fn closure_value(env: crate::env::EnvRef, index: usize) -> Value {
     crate::env::env_variable(closure, index)
 }
 
+/// Share the compiled body, parameters and captured locals. The new block
+/// gets fresh invocation state and a private refinement context.
+pub(crate) fn refined_block(
+    block: BlockRef,
+    active: crate::object::Gc<crate::ArrayObject>,
+    key: crate::object::Gc<crate::ArrayObject>,
+) -> BlockRef {
+    let parts = block_method_parts(block);
+    let closure = crate::env::refined_closure(parts.env, active);
+    let copy =
+        allocate_block(closure, parts.receiver, parts.checked_function.unwrap_or_else(|| crate::abort()), parts.arity, parts.parameters);
+    unsafe { (*block_data(copy)).references.refinement_key = Some(key) };
+    if block_is_lambda(block) {
+        nat_rust_block_make_lambda(copy);
+    }
+    copy
+}
+
+pub(crate) fn refinement_key(block: BlockRef) -> Option<crate::object::Gc<crate::ArrayObject>> {
+    unsafe { (*block_data(block)).references.refinement_key }
+}
+
 pub(crate) fn block_is_lambda(block: BlockRef) -> bool {
     unsafe { (*block_data(block)).block_type != 0 }
 }
@@ -257,7 +281,6 @@ pub(crate) fn block_summary(block: BlockRef) -> (crate::env::EnvRef, Value, i32,
 pub(crate) struct BlockMethodParts {
     pub(crate) env: crate::env::EnvRef,
     pub(crate) receiver: Value,
-    pub(crate) function: *const c_void,
     pub(crate) checked_function: Option<crate::method::CheckedMethodFn>,
     pub(crate) arity: core::ffi::c_int,
     pub(crate) from_method: bool,
@@ -269,7 +292,6 @@ pub(crate) fn block_method_parts(block: BlockRef) -> BlockMethodParts {
     BlockMethodParts {
         env: data.references.env,
         receiver: data.references.receiver,
-        function: data.function,
         checked_function: data.checked_function,
         arity: data.arity,
         from_method: data.block_type == 2,
@@ -302,6 +324,7 @@ pub(crate) fn nat_rust_run_block_checked(
     run_block(block, env, args, passed_block, receiver, None, payload)
 }
 
+#[inline(always)]
 pub(crate) fn run_block(
     block: BlockRef,
     env: crate::env::EnvRef,

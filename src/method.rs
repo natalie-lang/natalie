@@ -703,7 +703,6 @@ pub(crate) fn method_from_block(
     let data = unsafe { &mut *method_data(method) };
     data.arity = parts.arity;
     data.parameters = parts.parameters;
-    data.function = parts.function;
     data.checked_function = parts.checked_function;
     data.references.refinements = crate::env::refinements(parts.env);
     data.references.scope = crate::env::env_lexical_scope(parts.env);

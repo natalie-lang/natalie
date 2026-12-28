@@ -27,9 +27,14 @@ fn entries(list: Gc<ArrayObject>) -> impl DoubleEndedIterator<Item = ModuleRef> 
 
 // A refine body appends its live sibling list to the surrounding
 // activations. Ordinary using calls append individual refinement modules.
-fn active_entries(list: Gc<ArrayObject>) -> impl DoubleEndedIterator<Item = ModuleRef> {
-    (0..list.len()).filter_map(move |index| list.get(index)).flat_map(|value| {
-        ModuleRef::from_value(value).into_iter().chain(Gc::<ArrayObject>::from_value(value).into_iter().flat_map(entries))
+fn find_active<T>(list: Gc<ArrayObject>, mut visit: impl FnMut(ModuleRef) -> Option<T>) -> Option<T> {
+    (0..list.len()).rev().find_map(|index| {
+        let value = list.get(index)?;
+        if let Some(module) = ModuleRef::from_value(value) {
+            visit(module)
+        } else {
+            entries(Gc::<ArrayObject>::from_value(value)?).rev().find_map(&mut visit)
+        }
     })
 }
 
@@ -70,6 +75,9 @@ crate::rust_method::rust_method!(nat_rust_module_refine, |env, receiver, args, _
     let active = if let Some(outer) = refinements(crate::block::block_env(body)) {
         let active = outer.copy()?;
         active.push(siblings.value());
+        if crate::object::value_is_frozen(outer.value()) {
+            crate::object::freeze_object(active.value());
+        }
         active
     } else {
         siblings
@@ -84,28 +92,47 @@ crate::rust_method::rust_method!(nat_rust_module_refine, |env, receiver, args, _
 
 fn activate(env: EnvRef, receiver: Value, provider: Value, main: bool) -> RubyResult<Value> {
     let caller = caller_or_self(env);
+    if crate::env::in_refined_scope(caller) {
+        let message: &[u8] = if main {
+            b"main.using is not permitted in a proc with refinements"
+        } else {
+            b"Module#using is not permitted in a proc with refinements"
+        };
+        return raise(env, c"RuntimeError", &[Part::Text(message)]);
+    }
     if crate::env::nat_rust_env_current_method(Some(caller)).is_some() || (main && crate::env::env_lexical_scope(caller).is_some()) {
         let message: &[u8] = if main { b"main.using is permitted only at toplevel" } else { b"Module#using is not permitted in methods" };
         return raise(env, c"RuntimeError", &[Part::Text(message)]);
     }
-    if crate::object::type_of(provider) != crate::object::MODULE {
-        return raise(env, c"TypeError", &[Part::Text(b"expected Module")]);
-    }
-    let lock = GcLock::new();
-    let active = copy_list(refinements(caller))?;
-    for owner in ancestor_owners(ModuleRef::expect(provider)).into_iter().rev() {
-        if let Some(list) = owner.definitions(&lock) {
-            for refinement in entries(list) {
-                if !active_entries(active).any(|item| item == refinement) {
-                    active.push(refinement.value());
-                }
-            }
-        }
-    }
+    let active = with_providers(env, refinements(caller), [provider])?;
     if active.len() > 0 {
         crate::env::activate_refinements(caller, active);
     }
     Ok(receiver)
+}
+
+pub(crate) fn with_providers(
+    env: EnvRef,
+    base: Option<Gc<ArrayObject>>,
+    providers: impl IntoIterator<Item = Value>,
+) -> RubyResult<Gc<ArrayObject>> {
+    let lock = GcLock::new();
+    let active = copy_list(base)?;
+    for provider in providers {
+        if crate::object::type_of(provider) != crate::object::MODULE {
+            return raise(env, c"TypeError", &[Part::Text(b"expected Module")]);
+        }
+        for owner in ancestor_owners(ModuleRef::expect(provider)).into_iter().rev() {
+            if let Some(list) = owner.definitions(&lock) {
+                for refinement in entries(list) {
+                    if find_active(active, |item| (item == refinement).then_some(())).is_none() {
+                        active.push(refinement.value());
+                    }
+                }
+            }
+        }
+    }
+    Ok(active)
 }
 
 fn copy_list(list: Option<Gc<ArrayObject>>) -> RubyResult<Gc<ArrayObject>> {
@@ -123,7 +150,7 @@ crate::rust_method::rust_method!(nat_rust_module_refinements, |_, receiver, _, _
 fn used(env: EnvRef, owners: bool) -> RubyResult<Value> {
     let (list, result) = Gc::<ArrayObject>::create(0)?;
     if let Some(active) = refinements(caller_or_self(env)) {
-        for refinement in active_entries(active).rev() {
+        find_active(active, |refinement| {
             if owners {
                 if let Some(owner) = refinement.refinement_owner() {
                     if !entries(list).any(|item| item == owner) {
@@ -133,7 +160,8 @@ fn used(env: EnvRef, owners: bool) -> RubyResult<Value> {
             } else {
                 list.push(refinement.value());
             }
-        }
+            None::<()>
+        });
     }
     Ok(result)
 }
@@ -158,12 +186,19 @@ fn lookup_active(active: Gc<ArrayObject>, scope: *mut c_void, name: crate::symbo
     let mut node = Some(ModuleRef::expect_ptr(scope));
     while let Some(current) = node {
         let owner = current.constant_owner();
-        for refinement in active_entries(active).rev() {
-            if refinement.refined_target() == Some(owner) {
-                if let Some(entry) = refinement.method_entry(&lock, name) {
-                    return Some(entry);
-                }
-            }
+        if let Some(entry) =
+            find_active(
+                active,
+                |refinement| {
+                    if refinement.refined_target() == Some(owner) {
+                        refinement.method_entry(&lock, name)
+                    } else {
+                        None
+                    }
+                },
+            )
+        {
+            return Some(entry);
         }
         if !current.is_origin_hollow() {
             if let Some(entry) = current.method_entry(&lock, name) {

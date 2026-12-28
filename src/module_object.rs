@@ -2659,6 +2659,13 @@ pub(crate) fn define_block_body(
     visibility: Option<u32>,
 ) -> RubyResult<Value> {
     crate::assert_not_frozen_for(env, receiver, receiver)?;
+    if crate::block::refinement_key(block).is_some() {
+        return crate::errors::raise(
+            env,
+            c"ArgumentError",
+            &[crate::errors::Part::Text(b"can't define a method from a Proc with refinements")],
+        );
+    }
     let method = crate::method::method_from_block(crate::symbol_object::SymbolRef::expect_ptr(name), ModuleRef::expect(receiver), block);
     install_with_defaults(env, receiver, name, method, visibility)
 }

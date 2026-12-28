@@ -64,6 +64,37 @@ pub(crate) fn copy_proc(_: crate::env::EnvRef, source: Value) -> RubyResult<Valu
     Ok(copy)
 }
 
+crate::rust_method::rust_method!(nat_rust_proc_refined, |env, proc, args, _, _| {
+    if args.len() == 0 {
+        return Ok(proc);
+    }
+    let Some(block) = proc_block(proc).filter(|&b| crate::env::is_compiled_closure(crate::block::block_env(b))) else {
+        return crate::errors::raise(
+            env,
+            c"ArgumentError",
+            &[crate::errors::Part::Text(b"can't apply refinements to a Proc without a Ruby block")],
+        );
+    };
+    let base = crate::env::block_refinements(crate::block::block_env(block));
+    let active = crate::module_object::refinement::with_providers(env, base, (0..args.len()).map(|i| args.get(i)))?;
+    // Equality uses the original block and every provider in order, including
+    // duplicates and modules that currently define no refinements.
+    let _lock = crate::gc::GcLock::new();
+    let key = match crate::block::refinement_key(block) {
+        Some(previous) => previous.copy()?,
+        None => {
+            let key = Gc::<ArrayObject>::create(args.len() + 1)?.0;
+            key.push(new_proc(Some(block))?);
+            key
+        }
+    };
+    for i in 0..args.len() {
+        key.push(args.get(i));
+    }
+    let copy = crate::block::refined_block(block, active, key);
+    allocate_proc(crate::object::value_class(proc), Some(copy))
+});
+
 crate::rust_method::rust_method!(nat_rust_proc_binding, |env, proc, _, _, _| {
     let Some(block) = proc_block(proc) else {
         return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"Can't create Binding from C level Proc")]);
@@ -85,16 +116,16 @@ fn nat_rust_call_proc_object(
     passed_block: Option<crate::block::BlockRef>,
     payload: &mut u64,
 ) -> Status {
-    let parts = parts(proc);
-    crate::block::nat_rust_run_block_checked(parts.block, env, args, passed_block, Value::NIL, false, payload)
+    let block = proc_block(proc);
+    crate::block::nat_rust_run_block_checked(block, env, args, passed_block, Value::NIL, false, payload)
 }
 
 /// Calls a Proc with these arguments, catching a lambda's own return.
 pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: &[Value]) -> RubyResult<Value> {
-    let parts = parts(proc);
+    let block = proc_block(proc);
     let args = crate::args::Args::push_values(arguments, false)?;
     let mut payload = 0;
-    let status = crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload);
+    let status = crate::nat_rust_yield(env, block, args.start(), args.len(), Value::NIL, false, &mut payload);
     crate::read_value_outcome(status, payload)
 }
 
@@ -175,17 +206,47 @@ pub(crate) fn proc_from_block(block: Option<crate::block::BlockRef>, lambda: boo
 }
 
 crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _, block| {
-    let parts = parts(proc);
-    args.with_native(|frame| {
-        outcome(|p| crate::block::nat_rust_run_block_checked(parts.block, env, frame, block.cell(), Value::NIL, false, p))
-    })
+    args.with_native(|frame| outcome(|p| nat_rust_call_proc_object(env, proc, frame, block.cell(), p)))
 });
 crate::rust_method::rust_method!(nat_rust_proc_lambda_p, |_, proc, _, _, _| Ok(Value::from_bool(parts(proc).lambda)));
 crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(proc_arity(proc) as i64)));
 crate::rust_method::rust_method!(nat_rust_proc_to_proc, |_, proc, _, _, _| Ok(proc));
+fn proc_identity(proc: Value) -> (Option<crate::block::BlockRef>, Option<Gc<ArrayObject>>) {
+    let block = proc_block(proc);
+    match block.and_then(crate::block::refinement_key) {
+        Some(key) => (key.get(0).and_then(proc_block), Some(key)),
+        None => (block, None),
+    }
+}
+
+crate::rust_method::rust_method!(nat_rust_proc_hash, |_, proc, _, _, _| {
+    let (source, key) = proc_identity(proc);
+    let mut bits = crate::gc::cell_ptr(source) as u64;
+    if let Some(key) = key {
+        for i in 1..key.len() {
+            bits = bits.rotate_left(13) ^ key.get(i).unwrap().to_bits();
+        }
+    }
+    Ok(Value::from_fixnum(crate::value::identity_hash(bits) as i64 >> 1))
+});
+
 crate::rust_method::rust_method!(nat_rust_proc_eq, |_, proc, args, _, _| {
     let other = args.get(0);
-    Ok(Value::from_bool(is_proc(other) && parts(other).block == parts(proc).block))
+    if !is_proc(other) {
+        return Ok(Value::from_bool(false));
+    }
+    let (a, left) = proc_identity(proc);
+    let (b, right) = proc_identity(other);
+    Ok(Value::from_bool(
+        a == b
+            && match (left, right) {
+                (None, None) => true,
+                (Some(x), Some(y)) => {
+                    x.len() == y.len() && (1..x.len()).all(|i| x.get(i).unwrap().to_bits() == y.get(i).unwrap().to_bits())
+                }
+                _ => false,
+            },
+    ))
 });
 crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, _| {
     let parts = parts(proc);

@@ -939,10 +939,29 @@ pub(crate) fn activate_refinements(env: EnvRef, active: Gc<ArrayObject>) {
     }
 }
 
-fn block_refinements(closure: EnvRef) -> Option<Gc<ArrayObject>> {
+// Proc#refined freezes its private activation list. Nested scopes already
+// inherit that list, so carrying a separate flag in every frame is unnecessary.
+pub(crate) fn in_refined_scope(env: EnvRef) -> bool {
+    refinements(env).is_some_and(|active| crate::object::value_is_frozen(active.value()))
+}
+
+pub(crate) fn is_compiled_closure(closure: EnvRef) -> bool {
+    unsafe { (*nat_rust_env_references(closure)).compiled.is_some() }
+}
+
+pub(crate) fn refined_closure(source: EnvRef, active: Gc<ArrayObject>) -> EnvRef {
+    let closure = nat_rust_copy_env(source);
+    share_match_scope(closure, source);
+    let references = unsafe { &mut *nat_rust_env_references(closure) };
+    crate::object::freeze_object(active.value());
+    references.refinements = Some(active);
+    closure
+}
+
+pub(crate) fn block_refinements(closure: EnvRef) -> Option<Gc<ArrayObject>> {
     if let Some(vars) = env_outer(closure).and_then(locals) {
         let value = unsafe { (*vars.as_ptr()).data.activated.load(Ordering::Acquire) };
-        if value != Value::NIL.to_bits() {
+        if value != Value::NIL.to_bits() && !in_refined_scope(closure) {
             return Gc::<ArrayObject>::from_value(Value::from_bits(value));
         }
     }
