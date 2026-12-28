@@ -1041,8 +1041,7 @@ fn redundant_hash_item(env: crate::env::EnvRef, array: &Gc<ArrayObject>, item: V
 
 fn join_separator(env: crate::env::EnvRef, separator: Value) -> RubyResult<Value> {
     if separator.is_nil() {
-        const US_ASCII: usize = 2;
-        return crate::string_object::string_from_slice(b"", crate::encoding::nat_rust_encoding_object(US_ASCII));
+        return crate::string_object::string_from_slice(b"", crate::encoding::nat_rust_encoding_object(crate::encoding::US_ASCII));
     }
     crate::value::coerce_value(env, separator, crate::value::ValueConversion::String)
 }

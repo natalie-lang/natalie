@@ -1,7 +1,5 @@
 use super::gb18030_tables::{FOUR_BYTE, TWO_BYTE};
 
-pub(super) const ENCODING: usize = 58;
-
 const LEAD: u32 = 0x81;
 const DIGIT: u32 = 0x30;
 const TWO_BYTE_TRAILS: u32 = 190;

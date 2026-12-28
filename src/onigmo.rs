@@ -52,6 +52,7 @@ extern "C" {
     static OnigEncodingUTF_16LE: OnigEncodingType;
     static OnigEncodingUTF_32BE: OnigEncodingType;
     static OnigEncodingUTF_32LE: OnigEncodingType;
+    static OnigEncodingEUC_KR: OnigEncodingType;
     static OnigEncodingEUC_JP: OnigEncodingType;
     static OnigEncodingShift_JIS: OnigEncodingType;
     static OnigEncodingKOI8_R: OnigEncodingType;
@@ -81,42 +82,43 @@ pub(crate) const CASE_ASCII_ONLY: c_uint = 1 << 22;
 
 pub(crate) const CODE_TO_MBC_MAXLEN: usize = 7;
 
-// Natalie encoding numbers (encodings.hpp) and the Onigmo encoding each uses.
+// Natalie encoding numbers and the Onigmo encoding each uses.
 // Encodings missing here use ASCII.
-fn table() -> [(usize, Onig); 32] {
+fn table() -> [(usize, Onig); 33] {
     [
-        (2, &raw const OnigEncodingASCII),
-        (27, &raw const OnigEncodingISO_8859_1),
-        (28, &raw const OnigEncodingISO_8859_2),
-        (29, &raw const OnigEncodingISO_8859_3),
-        (30, &raw const OnigEncodingISO_8859_4),
-        (31, &raw const OnigEncodingISO_8859_5),
-        (32, &raw const OnigEncodingISO_8859_6),
-        (33, &raw const OnigEncodingISO_8859_7),
-        (34, &raw const OnigEncodingISO_8859_8),
-        (35, &raw const OnigEncodingISO_8859_9),
-        (36, &raw const OnigEncodingISO_8859_10),
-        (37, &raw const OnigEncodingISO_8859_11),
-        (38, &raw const OnigEncodingISO_8859_13),
-        (39, &raw const OnigEncodingISO_8859_14),
-        (40, &raw const OnigEncodingISO_8859_15),
-        (41, &raw const OnigEncodingISO_8859_16),
-        (3, &raw const OnigEncodingUTF_8),
-        (7, &raw const OnigEncodingUTF_16BE),
-        (6, &raw const OnigEncodingUTF_16LE),
-        (5, &raw const OnigEncodingUTF_32BE),
-        (4, &raw const OnigEncodingUTF_32LE),
-        (9, &raw const OnigEncodingEUC_JP),
-        (8, &raw const OnigEncodingShift_JIS),
-        (42, &raw const OnigEncodingKOI8_R),
-        (43, &raw const OnigEncodingKOI8_U),
-        (44, &raw const OnigEncodingWindows_1250),
-        (45, &raw const OnigEncodingWindows_1251),
-        (46, &raw const OnigEncodingWindows_1252),
-        (47, &raw const OnigEncodingWindows_1253),
-        (48, &raw const OnigEncodingWindows_1254),
-        (51, &raw const OnigEncodingWindows_1257),
-        (58, gb18030()),
+        (crate::encoding::US_ASCII, &raw const OnigEncodingASCII),
+        (crate::encoding::ISO_8859_1, &raw const OnigEncodingISO_8859_1),
+        (crate::encoding::ISO_8859_2, &raw const OnigEncodingISO_8859_2),
+        (crate::encoding::ISO_8859_3, &raw const OnigEncodingISO_8859_3),
+        (crate::encoding::ISO_8859_4, &raw const OnigEncodingISO_8859_4),
+        (crate::encoding::ISO_8859_5, &raw const OnigEncodingISO_8859_5),
+        (crate::encoding::ISO_8859_6, &raw const OnigEncodingISO_8859_6),
+        (crate::encoding::ISO_8859_7, &raw const OnigEncodingISO_8859_7),
+        (crate::encoding::ISO_8859_8, &raw const OnigEncodingISO_8859_8),
+        (crate::encoding::ISO_8859_9, &raw const OnigEncodingISO_8859_9),
+        (crate::encoding::ISO_8859_10, &raw const OnigEncodingISO_8859_10),
+        (crate::encoding::ISO_8859_11, &raw const OnigEncodingISO_8859_11),
+        (crate::encoding::ISO_8859_13, &raw const OnigEncodingISO_8859_13),
+        (crate::encoding::ISO_8859_14, &raw const OnigEncodingISO_8859_14),
+        (crate::encoding::ISO_8859_15, &raw const OnigEncodingISO_8859_15),
+        (crate::encoding::ISO_8859_16, &raw const OnigEncodingISO_8859_16),
+        (crate::encoding::UTF_8, &raw const OnigEncodingUTF_8),
+        (crate::encoding::UTF_16BE, &raw const OnigEncodingUTF_16BE),
+        (crate::encoding::UTF_16LE, &raw const OnigEncodingUTF_16LE),
+        (crate::encoding::UTF_32BE, &raw const OnigEncodingUTF_32BE),
+        (crate::encoding::UTF_32LE, &raw const OnigEncodingUTF_32LE),
+        (crate::encoding::EUC_JP, &raw const OnigEncodingEUC_JP),
+        (crate::encoding::EUC_KR, &raw const OnigEncodingEUC_KR),
+        (crate::encoding::SHIFT_JIS, &raw const OnigEncodingShift_JIS),
+        (crate::encoding::KOI8_R, &raw const OnigEncodingKOI8_R),
+        (crate::encoding::KOI8_U, &raw const OnigEncodingKOI8_U),
+        (crate::encoding::WINDOWS_1250, &raw const OnigEncodingWindows_1250),
+        (crate::encoding::WINDOWS_1251, &raw const OnigEncodingWindows_1251),
+        (crate::encoding::WINDOWS_1252, &raw const OnigEncodingWindows_1252),
+        (crate::encoding::WINDOWS_1253, &raw const OnigEncodingWindows_1253),
+        (crate::encoding::WINDOWS_1254, &raw const OnigEncodingWindows_1254),
+        (crate::encoding::WINDOWS_1257, &raw const OnigEncodingWindows_1257),
+        (crate::encoding::GB18030, gb18030()),
     ]
 }
 
@@ -154,7 +156,7 @@ pub(crate) fn nat_rust_onig_encoding(encoding: *const c_void) -> Onig {
 pub(crate) fn nat_rust_onig_to_ruby_encoding(encoding: Onig) -> *mut c_void {
     let table = table();
     let mut index = 0;
-    let mut number = 2;
+    let mut number = crate::encoding::US_ASCII;
     while let Some(&(candidate, onig)) = table.get(index) {
         if onig == encoding {
             number = candidate;

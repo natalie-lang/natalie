@@ -356,7 +356,7 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/dir
 
 - [-] core/dir/chdir_spec.rb
-- [-] core/dir/children_spec.rb
+- [x] core/dir/children_spec.rb
 - [ ] core/dir/chroot_spec.rb
 - [-] core/dir/close_spec.rb
 - [-] core/dir/delete_spec.rb
@@ -384,7 +384,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/dir/read_spec.rb
 - [x] core/dir/rewind_spec.rb
 - [-] core/dir/rmdir_spec.rb
-- [-] core/dir/scan_spec.rb
+- [x] core/dir/scan_spec.rb
 - [x] core/dir/seek_spec.rb
 - [x] core/dir/tell_spec.rb
 - [x] core/dir/to_path_spec.rb

@@ -1,6 +1,39 @@
 require_relative '../spec_helper'
 
 describe 'encodings' do
+  describe 'EUC-KR' do
+    it 'round trips ASCII, symbols, Hangul, and Hanja' do
+      encoding = Encoding.find('eucKR')
+      encoding.should == Encoding::EUC_KR
+      encoded = 'A　한글家'.encode(encoding)
+      encoded.bytes.should == [65, 0xa1, 0xa1, 0xc7, 0xd1, 0xb1, 0xdb, 0xca, 0xab]
+      encoded.length.should == 5
+      encoded.reverse.encode('UTF-8').should == '家글한　A'
+      encoded.chop.encode('UTF-8').should == 'A　한글'
+      encoded[2].ord.should == 0xc7d1
+      0xc7d1.chr(encoding).should == encoded[2]
+      Regexp.new('한.'.encode(encoding)).match(encoded)[0].encode('UTF-8').should == '한글'
+    end
+
+    it 'buffers an incomplete character between conversions' do
+      converter = Encoding::Converter.new('EUC-KR', 'UTF-8')
+      converter.convert("\xc7".b).should == ''
+      converter.convert("\xd1".b).should == '한'
+      converter.finish.should == ''
+    end
+
+    it 'distinguishes invalid bytes from undefined conversions' do
+      encoding = Encoding::EUC_KR
+      truncated = "\xc7".b.force_encoding(encoding)
+      truncated.valid_encoding?.should == false
+      -> { truncated.encode('UTF-8') }.should raise_error(Encoding::InvalidByteSequenceError)
+      unassigned = "\xfe\xfe".b.force_encoding(encoding)
+      unassigned.valid_encoding?.should == true
+      -> { unassigned.encode('UTF-8') }.should raise_error(Encoding::UndefinedConversionError)
+      -> { '힣'.encode(encoding) }.should raise_error(Encoding::UndefinedConversionError)
+    end
+  end
+
   describe 'GB18030' do
     it 'converts single-, double-, and four-byte characters in both directions' do
       text = "A你好😀\u{10FFFF}"

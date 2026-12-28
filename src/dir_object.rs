@@ -109,7 +109,7 @@ fn operate(env: crate::env::EnvRef, receiver: Value, operation: DirOperation, fi
             }
             // The name is borrowed until the next read. Type names are static.
             let name = unsafe { core::ffi::CStr::from_ptr(entry) };
-            let name = string_from_slice(name.to_bytes(), unsafe { (*dir_state(receiver)).encoding })?;
+            let name = crate::encoding::converter::external_string(name.to_bytes(), unsafe { (*dir_state(receiver)).encoding })?;
             if kind.is_null() {
                 return Ok(name);
             }

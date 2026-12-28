@@ -1,15 +1,9 @@
-// Shift_JIS, EUC-JP, and Big5 decoding and Unicode conversion.
+// Shift_JIS, EUC-JP, EUC-KR, and Big5 decoding and Unicode conversion.
 //
-// Conversions follow the WHATWG Encoding Standard, with the exceptions CRuby
-// makes. A multibyte codepoint packs its bytes big-endian into one integer.
+// A multibyte codepoint packs its bytes big-endian into one integer.
 
-use super::cjk_tables::{BIG5, JIS0208, JIS0212};
-use super::gb18030;
-
-// Keep these numbers in sync with Encoding in encodings.hpp.
-const SHIFT_JIS: usize = 8;
-const EUC_JP: usize = 9;
-const BIG5_ENCODING: usize = 57;
+use super::cjk_tables::{BIG5 as BIG5_TABLE, JIS0208, JIS0212};
+use super::{euckr_tables, gb18030, BIG5, EUC_JP, EUC_KR, GB18030, SHIFT_JIS};
 
 const BIG5_TRAILS_PER_LEAD: usize = 157;
 // Half-width katakana bytes 0xA1..=0xDF map to U+FF61..=U+FF9F.
@@ -88,7 +82,7 @@ fn big5_trail(value: i64) -> bool {
 
 pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
     match encoding {
-        gb18030::ENCODING => gb18030::valid_codepoint(codepoint),
+        GB18030 => gb18030::valid_codepoint(codepoint),
         SHIFT_JIS => {
             if sjis_single(codepoint) {
                 return true;
@@ -96,6 +90,7 @@ pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
             let lead = (codepoint & 0xFF00) >> 8;
             (within(lead, 0x81, 0x9F) || within(lead, 0xE0, 0xFD)) && sjis_trail(codepoint & 0xFF)
         }
+        EUC_KR => within(codepoint, 0, 0x7F) || (euc_byte(codepoint >> 8) && euc_byte(codepoint & 0xFF)),
         EUC_JP => {
             if codepoint < 0 || codepoint > 0x8FFEFE {
                 return false;
@@ -117,7 +112,7 @@ pub(super) fn valid_codepoint(encoding: usize, codepoint: i64) -> bool {
 
 pub(super) fn in_range(encoding: usize, codepoint: i64) -> bool {
     let highest = match encoding {
-        gb18030::ENCODING => 0xfe39fe39,
+        GB18030 => 0xfe39fe39,
         SHIFT_JIS => 0xFD39,
         EUC_JP => 0x8FFEFE,
         _ => 0xFEFE,
@@ -126,7 +121,7 @@ pub(super) fn in_range(encoding: usize, codepoint: i64) -> bool {
 }
 
 pub(super) fn next_char(encoding: usize, bytes: &[u8], length: usize, index: &mut usize) -> (bool, usize) {
-    if encoding == gb18030::ENCODING {
+    if encoding == GB18030 {
         return gb18030::next_char(bytes, length, index);
     }
     let start = *index;
@@ -165,6 +160,8 @@ pub(super) fn next_char(encoding: usize, bytes: &[u8], length: usize, index: &mu
         _ => {
             let (lead, trail, single): (fn(i64) -> bool, fn(i64) -> bool, fn(i64) -> bool) = if encoding == SHIFT_JIS {
                 (sjis_lead, sjis_trail, sjis_single)
+            } else if encoding == EUC_KR {
+                (euc_byte, euc_byte, |value| within(value, 0, 0x7F))
             } else {
                 (big5_lead, big5_trail, |value| within(value, 0, 0x7F))
             };
@@ -230,7 +227,7 @@ fn euc_left_adjust(bytes: &[u8], end: usize, target: usize) -> usize {
 }
 
 pub(super) fn prev_char(encoding: usize, bytes: &[u8], index: &mut usize) -> (bool, usize) {
-    if encoding == gb18030::ENCODING {
+    if encoding == GB18030 {
         return gb18030::prev_char(bytes, index);
     }
     if *index == 0 {
@@ -255,9 +252,12 @@ pub(super) fn prev_char(encoding: usize, bytes: &[u8], index: &mut usize) -> (bo
     // it does not decide where the character starts. Back up over bytes that
     // could be leads to reach a known boundary, then parse forward, as
     // Onigmo does.
-    let lead: fn(i64) -> bool = if encoding == SHIFT_JIS { sjis_lead } else { big5_lead };
-    let trail: fn(i64) -> bool = if encoding == SHIFT_JIS { sjis_trail } else { big5_trail };
-    if encoding != EUC_JP && trail(last) {
+    let (lead, trail): (fn(i64) -> bool, fn(i64) -> bool) = match encoding {
+        SHIFT_JIS => (sjis_lead, sjis_trail),
+        EUC_KR => (euc_byte, euc_byte),
+        _ => (big5_lead, big5_trail),
+    };
+    if trail(last) {
         while start > 0 && lead(byte(bytes, start.wrapping_sub(1)) as i64) {
             start = start.wrapping_sub(1);
         }
@@ -442,6 +442,52 @@ fn euc_from_unicode(codepoint: i64) -> i64 {
     table_find(&JIS0208, 0, codepoint).map_or(-1, pack)
 }
 
+// Both bytes select one of 94 positions in the KS X 1001 grid. Zero
+// denotes a well-formed pair with no corresponding Unicode character.
+fn euckr_to_unicode(codepoint: i64) -> i64 {
+    if within(codepoint, 0, 0x7F) {
+        return codepoint;
+    }
+    let lead = codepoint >> 8;
+    let trail = codepoint & 0xFF;
+    if !euc_byte(lead) || !euc_byte(trail) {
+        return -1;
+    }
+    // The 12 symbol rows and 52 Hanja rows are stored together.
+    let (table, row): (&[u16], _) = match lead {
+        0xA1..=0xAC => (&euckr_tables::TO_UNICODE, lead - 0xA1),
+        0xB0..=0xC8 => (&euckr_tables::HANGUL, lead - 0xB0),
+        0xCA..=0xFD => (&euckr_tables::TO_UNICODE, lead - 0xCA + 12),
+        _ => return -1,
+    };
+    let index = row * 94 + (trail - 0xA1);
+    match table.get(index as usize) {
+        Some(&value) if value != 0 => i64::from(value),
+        _ => -1,
+    }
+}
+
+fn euckr_from_unicode(codepoint: i64) -> i64 {
+    if within(codepoint, 0, 0x7F) {
+        return codepoint;
+    }
+    let Ok(value) = u16::try_from(codepoint) else { return -1 };
+    let (base, index) = if within(codepoint, 0xAC00, 0xD7A3) {
+        let Ok(index) = euckr_tables::HANGUL.binary_search(&value) else { return -1 };
+        (0xB0, index as i64)
+    } else {
+        let pointers = &euckr_tables::BY_UNICODE;
+        let result = pointers.binary_search_by_key(&value, |&i| euckr_tables::TO_UNICODE.get(i as usize).copied().unwrap_or(0));
+        let Some(&index) = result.ok().and_then(|i| pointers.get(i)) else { return -1 };
+        if index < 12 * 94 {
+            (0xA1, i64::from(index))
+        } else {
+            (0xCA, i64::from(index) - 12 * 94)
+        }
+    };
+    ((base + index / 94) << 8) | (index % 94 + 0xA1)
+}
+
 fn big5_to_unicode(codepoint: i64) -> i64 {
     if within(codepoint, 0, 0x7F) {
         return codepoint;
@@ -453,7 +499,7 @@ fn big5_to_unicode(codepoint: i64) -> i64 {
     }
     let offset = if trail < 0x7F { 0x40 } else { 0x62 };
     let pointer = lead.wrapping_sub(0x81).wrapping_mul(BIG5_TRAILS_PER_LEAD as i64).wrapping_add(trail).wrapping_sub(offset);
-    table_get(&BIG5, pointer)
+    table_get(&BIG5_TABLE, pointer)
 }
 
 fn big5_from_unicode(codepoint: i64) -> i64 {
@@ -467,7 +513,7 @@ fn big5_from_unicode(codepoint: i64) -> i64 {
         0x5345 => return 0xA4CA,
         _ => {}
     }
-    let Some(pointer) = table_find(&BIG5, BIG5_FIRST_POINTER, codepoint) else {
+    let Some(pointer) = table_find(&BIG5_TABLE, BIG5_FIRST_POINTER, codepoint) else {
         return -1;
     };
     let lead = (pointer / BIG5_TRAILS_PER_LEAD).wrapping_add(0x81) as i64;
@@ -482,7 +528,7 @@ pub(super) fn encode(encoding: usize, codepoint: i64, output: &mut [u8]) -> usiz
         put(output, size, value as u8);
         size = size.wrapping_add(1);
     };
-    if encoding == gb18030::ENCODING && codepoint > 0xFFFF {
+    if encoding == GB18030 && codepoint > 0xFFFF {
         push(codepoint >> 24);
         push((codepoint >> 16) & 0xff);
     } else if encoding == EUC_JP && codepoint > 0xFFFF {
@@ -501,7 +547,7 @@ pub(super) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
         1 => at(0),
         2 => at(0) << 8 | at(1),
         3 if encoding == EUC_JP => at(0) << 16 | at(1) << 8 | at(2),
-        4 if encoding == gb18030::ENCODING => at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3),
+        4 if encoding == GB18030 => at(0) << 24 | at(1) << 16 | at(2) << 8 | at(3),
         _ => -1,
     }
 }
@@ -509,9 +555,16 @@ pub(super) fn decode(encoding: usize, bytes: &[u8], length: usize) -> i64 {
 pub(super) fn expected_byte_count(encoding: usize, bytes: &[u8], index: usize) -> i32 {
     let first = byte(bytes, index) as i64;
     match encoding {
-        gb18030::ENCODING => gb18030::expected_byte_count(bytes, index),
+        GB18030 => gb18030::expected_byte_count(bytes, index),
         SHIFT_JIS => {
             if sjis_lead(first) {
+                2
+            } else {
+                1
+            }
+        }
+        EUC_KR => {
+            if euc_byte(first) {
                 2
             } else {
                 1
@@ -539,8 +592,9 @@ pub(super) fn to_unicode(encoding: usize, codepoint: i64) -> i64 {
     match encoding {
         SHIFT_JIS => sjis_to_unicode(codepoint),
         EUC_JP => euc_to_unicode(codepoint),
-        BIG5_ENCODING => big5_to_unicode(codepoint),
-        gb18030::ENCODING => gb18030::to_unicode(codepoint),
+        EUC_KR => euckr_to_unicode(codepoint),
+        BIG5 => big5_to_unicode(codepoint),
+        GB18030 => gb18030::to_unicode(codepoint),
         _ => -1,
     }
 }
@@ -549,8 +603,9 @@ pub(super) fn from_unicode(encoding: usize, codepoint: i64) -> i64 {
     match encoding {
         SHIFT_JIS => sjis_from_unicode(codepoint),
         EUC_JP => euc_from_unicode(codepoint),
-        BIG5_ENCODING => big5_from_unicode(codepoint),
-        gb18030::ENCODING => gb18030::from_unicode(codepoint),
+        EUC_KR => euckr_from_unicode(codepoint),
+        BIG5 => big5_from_unicode(codepoint),
+        GB18030 => gb18030::from_unicode(codepoint),
         _ => -1,
     }
 }

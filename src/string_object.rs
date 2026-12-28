@@ -6232,7 +6232,7 @@ fn nat_rust_string_case_is_byte_encoding(encoding: *mut c_void, ascii: bool) -> 
         return number == crate::encoding::UTF_8
             || (nat_rust_encoding_property(number, EncodingProperty::SingleByte) != 0 && crate::encoding::is_ascii_compatible(number));
     }
-    number == 1 || number == 2
+    matches!(number, crate::encoding::ASCII_8BIT | crate::encoding::US_ASCII)
 }
 
 fn nat_rust_complex_polar(env: crate::env::EnvRef, magnitude: Value, angle: Value) -> RubyResult<Value> {
@@ -6515,11 +6515,11 @@ fn string_successor(string: *mut c_void) -> RubyResult<Value> {
     if length == 0 {
         return string_from_slice(&[], encoding);
     }
-    let onig = if number == 57 { crate::onigmo::big5() } else { crate::onigmo::onig_encoding(number) };
+    let onig = if number == crate::encoding::BIG5 { crate::onigmo::big5() } else { crate::onigmo::onig_encoding(number) };
     let source = string_to_vec(string);
     let mut written = 0;
     let result = fill_new_string(source.len().wrapping_add(crate::onigmo::CODE_TO_MBC_MAXLEN), encoding, |output| {
-        written = successive_string(&source, onig, crate::onigmo::min_length(onig) > 1, number == 2, output);
+        written = successive_string(&source, onig, crate::onigmo::min_length(onig) > 1, number == crate::encoding::US_ASCII, output);
     })?;
     nat_rust_truncate_string(result.to_bits() as *mut c_void, written);
     Ok(result)

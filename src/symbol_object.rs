@@ -1,6 +1,7 @@
 use crate::object::Gc;
 use crate::{
     args::Args,
+    encoding::{DEFAULT_EXTERNAL, DEFAULT_INTERNAL},
     format_append, format_start,
     method::ParamDescriptor,
     nat_rust_visit_cell,
@@ -38,9 +39,6 @@ unsafe impl crate::object::ObjectType for SymbolObject {
 
 const _: () = assert!(core::mem::offset_of!(SymbolObject, data) == 48);
 const SYMBOL_SIZE: usize = core::mem::size_of::<SymbolObject>();
-// Keep in sync with EncodingDefault in encoding_object.cpp.
-const DEFAULT_EXTERNAL: u8 = 0;
-const DEFAULT_INTERNAL: u8 = 1;
 
 // The data of a Symbol, which lives as long as the process; aborts for
 // anything else.
