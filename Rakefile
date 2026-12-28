@@ -447,11 +447,12 @@ def stage_native_default_gem(name, library_entries, extensions:, patches:, heade
 end
 
 def stage_bundler
-  source = 'ext/rubygems/bundler'
+  source = 'ext/rubygems'
   package =
     stage_default_gem_package(
       'bundler',
       source:,
+      files: %w[bundler.gemspec exe lib MIT.txt],
       patch: 'ext/bundler-patches/natalie.patch',
       prerequisites: Dir["#{source}/exe/*"],
     ) do |staged|
