@@ -18,6 +18,20 @@ class String
     value
   end
 
+  def bit_put(offset, length = (omitted = true), value, lsb_first: true)
+    check_bit_order(lsb_first)
+    first, stop = bit_bounds(offset, length, omitted)
+    value = Integer.try_convert(value) or raise TypeError, 'expected an Integer'
+    stop = check_bit_write(first, stop)
+    width = [stop - first, 0].max
+    raise RangeError, "#{value} out of #{width}-bit range" if value.negative? || value.bit_length > width
+
+    each_bit_mask(first, stop, lsb_first) do |index, mask, shift, position|
+      bits = ((value >> position) << shift) & mask
+      setbyte(index, (getbyte(index) & ~mask) | bits)
+    end
+  end
+
   def bit_set?(index, lsb_first: true)
     check_bit_order(lsb_first)
     bit = single_bit(index, lsb_first)
