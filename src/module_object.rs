@@ -2659,7 +2659,7 @@ pub(crate) fn define_block_body(
     visibility: Option<u32>,
 ) -> RubyResult<Value> {
     crate::assert_not_frozen_for(env, receiver, receiver)?;
-    if crate::env::is_refined_proc(crate::block::block_env(block)) {
+    if crate::block::refinement_key(block).is_some() {
         return crate::errors::raise(
             env,
             c"ArgumentError",

@@ -21,3 +21,41 @@ describe 'Proc#refined equality' do
     combined.should_not == proc { :ok }.refined(first, second)
   end
 end
+
+describe 'Proc#refined activation' do
+  it 'keeps nested blocks from changing the inherited refinements' do
+    provider = Module.new
+    nested = proc { proc { using provider } }.refined(provider).call
+    -> { Module.new.module_eval(&nested) }.should.raise(RuntimeError, /not permitted in a proc with refinements/)
+  end
+end
+
+module ProcRefinedCapture
+  module Base
+    refine String do
+      def greeting
+        :base
+      end
+    end
+  end
+
+  module Extra
+    refine String do
+      def greeting
+        :extra
+      end
+    end
+  end
+
+  using Base
+  value = 'hello'
+  BODY = proc { value.greeting }
+end
+
+describe 'Proc#refined with captured locals' do
+  it 'keeps its own refinements when the enclosing scope uses another provider' do
+    body = ProcRefinedCapture::BODY
+    body.refined(ProcRefinedCapture::Extra).call.should == :extra
+    body.call.should == :base
+  end
+end

@@ -70,6 +70,9 @@ crate::rust_method::rust_method!(nat_rust_module_refine, |env, receiver, args, _
     let active = if let Some(outer) = refinements(crate::block::block_env(body)) {
         let active = outer.copy()?;
         active.push(siblings.value());
+        if crate::object::value_is_frozen(outer.value()) {
+            crate::object::freeze_object(active.value());
+        }
         active
     } else {
         siblings
