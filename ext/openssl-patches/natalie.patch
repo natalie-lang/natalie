@@ -230,3 +230,25 @@
 +else
 +  require 'openssl.so'
 +end
+--- a/lib/openssl/digest.rb
++++ b/lib/openssl/digest.rb
+@@ -31,14 +31,5 @@
+-      klass.class_eval <<-RUBY, __FILE__, __LINE__ + 1
+-        def initialize(data = nil)
+-          super("#{name}", data)
+-        end
+-      RUBY
+-
+-      klass.singleton_class.class_eval <<-RUBY, __FILE__, __LINE__ + 1
+-        def digest(data)
+-          new.digest(data)
+-        end
+-        def hexdigest(data)
+-          new.hexdigest(data)
+-        end
+-      RUBY
++      klass.define_method(:initialize) do |data = nil|
++        super(name, data)
++      end
++      klass.define_singleton_method(:digest) { |data| new.digest(data) }
++      klass.define_singleton_method(:hexdigest) { |data| new.hexdigest(data) }
