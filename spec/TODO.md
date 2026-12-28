@@ -1470,7 +1470,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [ ] core/module/define_method_spec.rb
 - [x] core/module/define_singleton_method_spec.rb
 - [x] core/module/deprecate_constant_spec.rb
-- [ ] core/module/descendants_spec.rb
+- [x] core/module/descendants_spec.rb
 - [ ] core/module/eql_spec.rb
 - [ ] core/module/equal_spec.rb
 - [ ] core/module/equal_value_spec.rb

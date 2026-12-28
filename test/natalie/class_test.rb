@@ -24,6 +24,9 @@ describe 'class' do
       parent.subclasses.should include(child)
       parent.subclasses.should include(copy)
       child.subclasses.should == [grandchild]
+      ruby_version_is '4.1' do
+        parent.descendants.sort_by(&:object_id).should == [child, copy, grandchild].sort_by(&:object_id)
+      end
       Module.subclasses.should include(Class)
       ruby_version_is ''...'4.1' do
         Class.allocate.subclasses.should == []
@@ -36,11 +39,13 @@ describe 'class' do
         .new do
           child = Class.new(parent)
           parent.subclasses.should == [child]
+          ruby_version_is('4.1') { parent.descendants.should == [child] }
           nil
         end
         .join
       GC.start
       parent.subclasses.should == []
+      ruby_version_is('4.1') { parent.descendants.should == [] }
     end
   end
 

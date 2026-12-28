@@ -2040,6 +2040,20 @@ impl ModuleRef {
         module_object(unsafe { (*self.ancestry()).next })
     }
 
+    /// Visit the actual owners of include and prepend proxies. Prepend
+    /// origins are stored separately and never appear in this list.
+    pub(crate) fn each_includer(self, _lock: &crate::gc::GcLock, mut visit: impl FnMut(Value)) {
+        let proxies = unsafe { &(*self.ancestry()).includers };
+        for proxy in proxies.as_slice() {
+            let owner = iclass_object::includer(proxy.to_bits() as *const c_void);
+            if let Some(module) = module_object(owner) {
+                if !nat_rust_cvar_singleton_scope(owner) && module.refinement_owner().is_none() {
+                    visit(module.value());
+                }
+            }
+        }
+    }
+
     pub(crate) fn is_iclass(self) -> bool {
         is_iclass(self.as_void())
     }
