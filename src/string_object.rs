@@ -5343,6 +5343,14 @@ crate::rust_method::rust_method!(nat_rust_string_length_method, |_, s, _, _, _| 
 /// The Symbol with `string`'s bytes and encoding.
 pub(crate) fn intern_string(env: crate::env::EnvRef, string: Value) -> RubyResult<Value> {
     let encoding = crate::encoding::nat_rust_value_encoding(env, string);
+    if !nat_rust_string_valid_encoding(string_pointer(string)) {
+        use crate::errors::{raise, Part};
+        return raise(
+            env,
+            c"EncodingError",
+            &[Part::Text(b"invalid symbol in encoding "), Part::CText(encoding_name(encoding)), Part::Text(b" :"), Part::Inspect(string)],
+        );
+    }
     with_string_bytes(string_pointer(string), |bytes| crate::symbol_object::intern_symbol(bytes, encoding))
 }
 
