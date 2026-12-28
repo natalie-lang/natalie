@@ -174,6 +174,8 @@ module Natalie
             _, warnings, location, ast = node
             warnings.filter_map { |w| compile_time_warning(w, "#{location}:#{w.location.start_line}") } +
               transform_expression(ast, used:, **kwargs)
+          elsif node.first == :eval_source
+            @macro_expander.within_eval(@file.path) { transform_expression(node.last, used:, **kwargs) }
           elsif node.first == :binding_eval
             _, call, ast, file = node
             instructions = [
@@ -182,7 +184,9 @@ module Natalie
               IsBindingInstruction.new,
               IfInstruction.new,
               BindingEvalInstruction.new(file, ast.locals),
-              with_locals(ast.locals) { transform_statements_node(ast.statements, used: true) },
+              @macro_expander.within_eval(@file.path) do
+                with_locals(ast.locals) { transform_statements_node(ast.statements, used: true) }
+              end,
               EndInstruction.new(:binding_eval),
               ElseInstruction.new(:if),
               transform_expression(call.arguments.arguments.first, used: true),
@@ -644,7 +648,7 @@ module Natalie
           variable_call: node.variable_call?,
           has_keyword_hash: call_args.fetch(:has_keyword_hash),
           forward_args: call_args[:forward_args],
-          file: @file.path,
+          file: message == :autoload_relative ? File.absolute_path(@file.path) : @file.path,
           line: node.location.start_line,
         )
 
