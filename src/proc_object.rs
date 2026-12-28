@@ -116,16 +116,16 @@ fn nat_rust_call_proc_object(
     passed_block: Option<crate::block::BlockRef>,
     payload: &mut u64,
 ) -> Status {
-    let parts = parts(proc);
-    crate::block::nat_rust_run_block_checked(parts.block, env, args, passed_block, Value::NIL, false, payload)
+    let block = proc_block(proc);
+    crate::block::nat_rust_run_block_checked(block, env, args, passed_block, Value::NIL, false, payload)
 }
 
 /// Calls a Proc with these arguments, catching a lambda's own return.
 pub(crate) fn call_proc_values(env: crate::env::EnvRef, proc: Value, arguments: &[Value]) -> RubyResult<Value> {
-    let parts = parts(proc);
+    let block = proc_block(proc);
     let args = crate::args::Args::push_values(arguments, false)?;
     let mut payload = 0;
-    let status = crate::nat_rust_yield(env, parts.block, args.start(), args.len(), Value::NIL, false, &mut payload);
+    let status = crate::nat_rust_yield(env, block, args.start(), args.len(), Value::NIL, false, &mut payload);
     crate::read_value_outcome(status, payload)
 }
 
@@ -206,10 +206,7 @@ pub(crate) fn proc_from_block(block: Option<crate::block::BlockRef>, lambda: boo
 }
 
 crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _, block| {
-    let parts = parts(proc);
-    args.with_native(|frame| {
-        outcome(|p| crate::block::nat_rust_run_block_checked(parts.block, env, frame, block.cell(), Value::NIL, false, p))
-    })
+    args.with_native(|frame| outcome(|p| nat_rust_call_proc_object(env, proc, frame, block.cell(), p)))
 });
 crate::rust_method::rust_method!(nat_rust_proc_lambda_p, |_, proc, _, _, _| Ok(Value::from_bool(parts(proc).lambda)));
 crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(proc_arity(proc) as i64)));
