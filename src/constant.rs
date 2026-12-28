@@ -490,6 +490,18 @@ pub(crate) fn nat_rust_query_constant_path(
     outcome
 }
 
+// Kernel's autoload methods use the enclosing lexical module, or Object at top level.
+fn autoload_scope(env: crate::env::EnvRef) -> Value {
+    let module = crate::env::caller_lexical_scope(env)
+        .map(|scope| lexical_scope::links(scope).1)
+        .unwrap_or_else(|| crate::global_env::global_env().class(crate::object::BuiltinClass::Object));
+    Value::from_bits(module as u64)
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_autoload_p, |env, _, args, _, _| {
+    nat_rust_query_autoload(env, autoload_scope(env), args.get(0), args.len() < 2 || args.get(1).is_truthy())
+});
+
 pub(crate) fn register_autoload(
     lock: &crate::gc::GcLock,
     env: crate::env::EnvRef,

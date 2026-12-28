@@ -643,6 +643,7 @@ gen.rust_binding('Kernel', 'Array', 'nat_rust_kernel_array_method', argc: 1, mod
 gen.rust_binding('Kernel', '__callee__', 'nat_rust_kernel_callee', argc: 0, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'abort', 'nat_rust_kernel_abort', argc: 0..1, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'at_exit', 'nat_rust_kernel_at_exit', argc: 0, pass_block: true, module_function: true, visibility: :private)
+gen.rust_binding('Kernel', 'autoload?', 'nat_rust_kernel_autoload_p', argc: 1..2, module_function: true)
 gen.rust_binding('Kernel', 'local_variables', 'nat_rust_kernel_locals', argc: 0, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'eval', 'nat_rust_kernel_eval', argc: 1..4, module_function: true, visibility: :private)
 gen.rust_binding('Kernel', 'binding', 'nat_rust_kernel_binding', argc: 0, module_function: true, visibility: :private)
