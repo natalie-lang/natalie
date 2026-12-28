@@ -1911,7 +1911,8 @@ unsafe extern "C" fn llvm_block_callback(
     payload: &mut u64,
 ) -> Status {
     let Some(closure) = crate::env::env_outer(env) else { crate::abort() };
-    let (function, next_point) = crate::env::compiled_body(closure);
+    let (function, range) = crate::env::compiled_body(closure);
+    let next_point = range.map_or(0, |range| range as *const _ as i64);
     let run = |payload: &mut u64| unsafe { function(env, receiver, args, block, payload) };
     let status = if crate::env::current_block(env).is_none_or(crate::block::block_is_lambda) {
         crate::env::with_return_target(env, payload, run)
@@ -1935,10 +1936,10 @@ unsafe fn llvm_block(
     function: LlvmCheckedFn,
     arity: core::ffi::c_int,
     capture: bool,
-    next_point: i64,
+    range: Option<&'static crate::env::SourceRange>,
     parameters: *const c_void,
 ) -> crate::block::BlockRef {
-    let captured = crate::env::compiled_closure(env, capture, function, next_point);
+    let captured = crate::env::compiled_closure(env, capture, function, range);
     unsafe { crate::block::checked_block(receiver, captured, llvm_block_callback, arity, parameters) }
 }
 
@@ -1947,20 +1948,18 @@ unsafe fn llvm_block(
 /// # Safety
 ///
 /// `function` is a compiled block body, `parameters` null or static
-/// descriptors, and `file` NUL-terminated.
+/// descriptors, and `range` points to static source metadata.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_block_checked(
+unsafe extern "C" fn nat_llvm_block_checked_range(
     env: crate::env::EnvRef,
     receiver: Value,
     function: LlvmCheckedFn,
     arity: core::ffi::c_int,
-    next_point: i64,
+    range: &'static crate::env::SourceRange,
     parameters: *const c_void,
-    file: *const c_char,
-    line: u64,
 ) -> u64 {
-    let block = unsafe { llvm_block(env, receiver, function, arity, true, next_point, parameters) };
-    unsafe { crate::env::set_location(crate::block::block_env(block), file, line as usize) };
+    let block = unsafe { llvm_block(env, receiver, function, arity, true, Some(range), parameters) };
+    unsafe { crate::env::set_location(crate::block::block_env(block), range.path, range.start_line as usize) };
     value_or_abort(crate::proc_object::new_proc(Some(block)))
 }
 
@@ -1973,25 +1972,24 @@ unsafe extern "C" fn nat_llvm_block_checked(
 /// `function` is a compiled method body, the strings are NUL-terminated,
 /// `parameters` is null or static descriptors, and `payload` is writable.
 #[no_mangle]
-unsafe extern "C" fn nat_llvm_install_method_checked(
+unsafe extern "C" fn nat_llvm_install_method_checked_range(
     env: crate::env::EnvRef,
     target: Value,
     name: *const c_char,
     function: LlvmCheckedFn,
     arity: core::ffi::c_int,
-    file: *const c_char,
-    line: u64,
+    range: &'static crate::env::SourceRange,
     parameters: *const c_void,
     payload: &mut u64,
 ) -> Status {
     use crate::object::MethodDefinitionTarget;
-    unsafe { crate::env::set_location(env, file, line as usize) };
+    unsafe { crate::env::set_location(env, range.path, range.start_line as usize) };
     checked_status(|| {
         let name = match unsafe { intern_c_name(name) } {
             Ok(name) => name,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let block = unsafe { llvm_block(env, target, function, arity, false, 0, parameters) };
+        let block = unsafe { llvm_block(env, target, function, arity, false, Some(range), parameters) };
         let global = crate::global_env::global_env();
         let instance_eval = crate::object::instance_eval_target(target);
         let top_level = target.to_bits() == global.main_obj() as u64;
@@ -2059,7 +2057,7 @@ unsafe extern "C" fn nat_llvm_autoload_checked(
             Ok(parts) => parts,
             Err(exit) => return write_value_outcome(Err(exit), payload),
         };
-        let loader = unsafe { llvm_block(env, receiver, function, 0, false, 0, core::ptr::null()) };
+        let loader = unsafe { llvm_block(env, receiver, function, 0, false, None, core::ptr::null()) };
         let lock = crate::gc::GcLock::new();
         let owner_module = crate::module_object::ModuleRef::from_value(owner).unwrap_or_else(|| crate::abort());
         crate::write_value_outcome(

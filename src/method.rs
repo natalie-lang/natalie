@@ -575,6 +575,11 @@ pub(crate) fn method_lexical_scope(method: MethodRef) -> Option<crate::lexical_s
 
 /// The method's source file (NUL-terminated, or null when it has none) and
 /// line.
+pub(crate) fn method_source_range(method: MethodRef) -> Option<&'static crate::env::SourceRange> {
+    let closure = unsafe { (*method_data(method)).references.env }?;
+    crate::env::source_range(closure)
+}
+
 pub(crate) fn method_location(method: MethodRef) -> (*const c_char, usize) {
     let data = unsafe { &*method_data(method) };
     (data.file.as_ptr().cast(), if data.has_line { data.line } else { 0 })

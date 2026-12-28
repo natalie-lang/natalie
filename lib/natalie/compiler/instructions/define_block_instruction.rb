@@ -3,13 +3,13 @@ require_relative './base_instruction'
 module Natalie
   class Compiler
     class DefineBlockInstruction < BaseInstruction
-      def initialize(arity:, implicit_parameters: [], for_lambda: false, parameters: [], file: nil, line: nil)
+      def initialize(arity:, source_range:, implicit_parameters: [], for_lambda: false, parameters: [])
         @implicit_parameters = implicit_parameters
+        @source_range = source_range
         @arity = arity
         @for_lambda = for_lambda
         @parameters = parameters
-        @file = file
-        @line = line
+        @file, _, @line = source_range
       end
 
       def has_body?
@@ -29,19 +29,19 @@ module Natalie
 
       def generate_llvm(transform)
         body = transform.fetch_block_of_instructions(expected_label: :define_block)
-        point = transform.jump_token([:next, env.object_id])
+        range = transform.source_range(@source_range)
         restart = transform.jump_token([:redo, env.object_id]) if @has_redo
         fn =
           transform.function(
             body,
             scope: env,
-            next_point: point,
+            next_point: "ptrtoint (ptr #{range} to i64)",
             block_redo_point: restart,
             debug_name: '<block>',
-            source_location: [@file || transform.source_path, @line || 1],
+            source_location: [@file, @line],
           )
         transform.push_call(
-          "call i64 @nat_llvm_block_checked(ptr %env, i64 %self, ptr #{fn}, i32 #{@arity}, i64 #{point}, ptr #{transform.parameter_table(@parameters)}, ptr #{transform.string(@file || transform.source_path)}, i64 #{@line || 0})",
+          "call i64 @nat_llvm_block_checked_range(ptr %env, i64 %self, ptr #{fn}, i32 #{@arity}, ptr #{range}, ptr #{transform.parameter_table(@parameters)})",
         )
       end
     end

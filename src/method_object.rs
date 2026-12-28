@@ -293,6 +293,18 @@ crate::rust_method::rust_method!(nat_rust_method_object_hash, |_, method, _, _, 
     let digest = crate::string_object::with_string_bytes(pointer, crate::kernel_module::djb2);
     Ok(Value::from_fixnum(digest as i64))
 });
+pub(crate) fn source_range(method: Value) -> Option<&'static crate::env::SourceRange> {
+    let parts = parts(method);
+    if parts.missing_name.is_some() {
+        return None;
+    }
+    crate::method::method_source_range(parts.original.unwrap_or(parts.method))
+}
+
+crate::rust_method::rust_method!(nat_rust_method_object_source_range, |env, method, _, _, _| {
+    crate::proc_object::new_source_range(env, source_range(method))
+});
+
 crate::rust_method::rust_method!(nat_rust_method_object_source_location, |_, method, _, _, _| {
     let parts = parts(method);
     if parts.missing_name.is_some() {

@@ -42,8 +42,8 @@ module Natalie
           declare void @nat_llvm_grow_vars(ptr, i64)
           declare i64 @nat_llvm_var_get(ptr, i64, i64)
           declare void @nat_llvm_var_set(ptr, i64, i64, i64)
-          declare i64 @nat_llvm_block_checked(ptr, i64, ptr, i32, i64, ptr, ptr, i64)
-          declare i32 @nat_llvm_install_method_checked(ptr, i64, ptr, ptr, i32, ptr, i64, ptr, ptr)
+          declare i64 @nat_llvm_block_checked_range(ptr, i64, ptr, i32, ptr, ptr)
+          declare i32 @nat_llvm_install_method_checked_range(ptr, i64, ptr, ptr, i32, ptr, ptr, ptr)
           declare i64 @nat_llvm_arg(ptr, i64)
           declare i32 @nat_llvm_check_args_checked(ptr, ptr, i64, i64, i32, i64, ptr, ptr)
           declare i64 @nat_llvm_args_array(ptr, i32)
@@ -636,6 +636,17 @@ module Natalie
           cache = "@#{name('ivar_cache')}"
           @globals << "#{cache} = private global i64 0, align 8"
           cache
+        end
+
+        # Keep in sync with env::SourceRange. A block uses this unique
+        # address as its next target, so the constant must retain its identity.
+        def source_range(range)
+          path, absolute, first_line, first_column, last_line, last_column = range
+          id = "@#{name('source_range')}"
+          fields =
+            "ptr #{string(path)}, ptr #{absolute ? string(absolute) : 'null'}, i32 #{first_line}, i32 #{first_column}, i32 #{last_line}, i32 #{last_column}"
+          @globals << "#{id} = private constant { ptr, ptr, i32, i32, i32, i32 } { #{fields} }, align 8"
+          id
         end
 
         def parameter_table(parameters)

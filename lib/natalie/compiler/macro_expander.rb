@@ -430,7 +430,7 @@ module Natalie
             closure = Prism.call_node(receiver: nil, name: :lambda, location: node.location, block: block)
             ast = Prism.call_node(receiver: closure, name: :call, location: node.location)
           end
-          ast = [:eval_source, ast]
+          ast = [:eval_source, source_location, ast]
           if result.warnings.empty?
             ast
           else
@@ -553,7 +553,7 @@ module Natalie
             0,
             nil,
             nil,
-            [:eval_source, result.ast.statements],
+            [:eval_source, "(eval at #{current_path}:#{expr.start_line})", result.ast.statements],
             expr.arguments.child_nodes.first.opening_loc,
             expr.arguments.child_nodes.first.closing_loc,
           )

@@ -175,7 +175,7 @@ module Natalie
             warnings.filter_map { |w| compile_time_warning(w, "#{location}:#{w.location.start_line}") } +
               transform_expression(ast, used:, **kwargs)
           elsif node.first == :eval_source
-            @macro_expander.within_eval(@file.path) { transform_expression(node.last, used:, **kwargs) }
+            with_eval_file(node[1]) { transform_expression(node.last, used:, **kwargs) }
           elsif node.first == :binding_eval
             _, call, ast, file = node
             instructions = [
@@ -184,7 +184,7 @@ module Natalie
               IsBindingInstruction.new,
               IfInstruction.new,
               BindingEvalInstruction.new(file, ast.locals),
-              @macro_expander.within_eval(@file.path) do
+              with_eval_file(file) do
                 with_locals(ast.locals) { transform_statements_node(ast.statements, used: true) }
               end,
               EndInstruction.new(:binding_eval),
@@ -461,6 +461,26 @@ module Natalie
         end
       end
 
+      def with_eval_file(file)
+        previous = @eval_file
+        @eval_file = [@file.path, file]
+        @macro_expander.within_eval(@file.path) { yield }
+      ensure
+        @eval_file = previous
+      end
+
+      def source_range(node)
+        location = node.location
+        path = @file.path
+        if @eval_file && @eval_file.first == path
+          path = @eval_file.last
+        elsif !(@compiler_context[:repl] && path == @compiler_context[:source_path])
+          @real_paths ||= {}
+          absolute = @real_paths.fetch(path) { @real_paths[path] = File.file?(path) ? File.realpath(path) : nil }
+        end
+        [path, absolute, location.start_line, location.start_column, location.end_line, location.end_column]
+      end
+
       def transform_block_node(node, used:, for_lambda:, module_eval_string: false)
         arity = Arity.new(node.parameters, is_proc: !for_lambda).arity
         parameters = ParameterList.new(node.parameters).to_a
@@ -478,10 +498,9 @@ module Natalie
         instructions << DefineBlockInstruction.new(
           arity:,
           implicit_parameters:,
+          source_range: source_range(node),
           for_lambda:,
           parameters:,
-          file: @file.path,
-          line: node.location.start_line,
         )
         if for_lambda
           instructions << transform_block_args_for_lambda(node.parameters, used: true)
@@ -1290,10 +1309,9 @@ module Natalie
 
         instructions << [
           DefineMethodInstruction.new(
+            source_range: source_range(node),
             name: node.name,
             arity: arity,
-            file: @file.path,
-            line: node.location.start_line,
             parameters: parameters,
           ),
           with_captured_forwarding(node) do |parameters|
@@ -1632,7 +1650,7 @@ module Natalie
 
       def transform_for_node(node, used:)
         instructions = transform_for_declare_args(node.index)
-        instructions << DefineBlockInstruction.new(arity: 1, file: @file.path, line: node.location.start_line)
+        instructions << DefineBlockInstruction.new(arity: 1, source_range: source_range(node))
         instructions += transform_block_args_for_for(node.index, used: true)
         instructions << BlockBodyInstruction.new
         instructions += transform_expression(node.statements, used: true) if node.statements
@@ -2660,7 +2678,7 @@ module Natalie
 
       def transform_post_execution_node(node, used:)
         instructions = [
-          DefineBlockInstruction.new(arity: 0, file: @file.path, line: node.location.start_line),
+          DefineBlockInstruction.new(arity: 0, source_range: source_range(node)),
           BlockBodyInstruction.new,
         ]
         if node.statements

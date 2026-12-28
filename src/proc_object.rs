@@ -248,6 +248,40 @@ crate::rust_method::rust_method!(nat_rust_proc_eq, |_, proc, args, _, _| {
             },
     ))
 });
+pub(crate) fn new_source_range(env: crate::env::EnvRef, range: Option<&'static crate::env::SourceRange>) -> RubyResult<Value> {
+    let Some(range) = range else { return Ok(Value::NIL) };
+    let ruby = crate::top_level_constant(env, c"Ruby")?;
+    let name = crate::value::intern_method_name(c"SourceRange")?;
+    let klass = crate::module_object::nat_rust_module_const_query(env, ruby, name, false, false)?;
+    let path = unsafe { crate::ext::string_from_c_ptr(range.path) }?;
+    let absolute = if range.absolute_path.is_null() { Value::NIL } else { unsafe { crate::ext::string_from_c_ptr(range.absolute_path) }? };
+    crate::send_with_arguments(
+        env,
+        klass,
+        c"build",
+        &[
+            path,
+            absolute,
+            Value::from_fixnum(range.start_line as i64),
+            Value::from_fixnum(range.start_column as i64),
+            Value::from_fixnum(range.end_line as i64),
+            Value::from_fixnum(range.end_column as i64),
+        ],
+    )
+}
+
+crate::rust_method::rust_method!(nat_rust_proc_source_range, |env, proc, _, _, _| {
+    let Some(block) = proc_block(proc) else { return Ok(Value::NIL) };
+    let parts = crate::block::block_method_parts(block);
+    let range = if parts.from_method {
+        // Method#to_proc wraps the original Method in a native trampoline.
+        crate::method_object::source_range(crate::env::env_variable(parts.env, 0))
+    } else {
+        crate::env::source_range(parts.env)
+    };
+    new_source_range(env, range)
+});
+
 crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, _| {
     let parts = parts(proc);
     if parts.file.is_null() {

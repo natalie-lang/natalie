@@ -3,14 +3,14 @@ require_relative './base_instruction'
 module Natalie
   class Compiler
     class DefineMethodInstruction < BaseInstruction
-      def initialize(name:, arity:, file:, line:, parameters: [])
+      def initialize(name:, source_range:, arity:, parameters: [])
         @name = name
+        @source_range = source_range
         @arity = arity
         @parameters = parameters
 
         # source location info
-        @file = file
-        @line = line
+        @file, _, @line = source_range
       end
 
       def has_body?
@@ -28,8 +28,8 @@ module Natalie
         body = transform.fetch_block_of_instructions(expected_label: :define_method)
         fn = transform.function(body, scope: env, debug_name: @name.to_s, source_location: [@file, @line])
         transform.checked_call(
-          'nat_llvm_install_method_checked',
-          "ptr %env, i64 #{klass}, ptr #{transform.string(@name.to_s)}, ptr #{fn}, i32 #{@arity}, ptr #{transform.string(@file)}, i64 #{@line}, ptr #{transform.parameter_table(@parameters)}",
+          'nat_llvm_install_method_checked_range',
+          "ptr %env, i64 #{klass}, ptr #{transform.string(@name.to_s)}, ptr #{fn}, i32 #{@arity}, ptr #{transform.source_range(@source_range)}, ptr #{transform.parameter_table(@parameters)}",
         )
       end
     end

@@ -1434,7 +1434,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/method/public_spec.rb
 - [x] core/method/receiver_spec.rb
 - [-] core/method/source_location_spec.rb
-- [ ] core/method/source_range_spec.rb
+- [x] core/method/source_range_spec.rb
 - [ ] core/method/super_method_spec.rb
 - [ ] core/method/syntax_tree_spec.rb
 - [x] core/method/to_proc_spec.rb
@@ -1671,7 +1671,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/proc/refined_spec.rb
 - [-] core/proc/ruby2_keywords_spec.rb
 - [-] core/proc/source_location_spec.rb
-- [ ] core/proc/source_range_spec.rb
+- [x] core/proc/source_range_spec.rb
 - [ ] core/proc/syntax_tree_spec.rb
 - [x] core/proc/to_proc_spec.rb
 - [x] core/proc/to_s_spec.rb
@@ -1931,7 +1931,7 @@ one example and checking for expected failures in its dependencies, mark it
 
 ### core/ruby/source_range
 
-- [ ] core/ruby/source_range/inspect_spec.rb
+- [x] core/ruby/source_range/inspect_spec.rb
 
 ### core/set
 
@@ -2452,7 +2452,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/unboundmethod/protected_spec.rb
 - [x] core/unboundmethod/public_spec.rb
 - [-] core/unboundmethod/source_location_spec.rb
-- [ ] core/unboundmethod/source_range_spec.rb
+- [x] core/unboundmethod/source_range_spec.rb
 - [ ] core/unboundmethod/super_method_spec.rb
 - [ ] core/unboundmethod/syntax_tree_spec.rb
 - [ ] core/unboundmethod/to_s_spec.rb
