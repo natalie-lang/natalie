@@ -64,6 +64,23 @@ pub(crate) fn copy_proc(_: crate::env::EnvRef, source: Value) -> RubyResult<Valu
     Ok(copy)
 }
 
+crate::rust_method::rust_method!(nat_rust_proc_refined, |env, proc, args, _, _| {
+    if args.len() == 0 {
+        return Ok(proc);
+    }
+    let Some(block) = proc_block(proc).filter(|&b| crate::env::is_compiled_closure(crate::block::block_env(b))) else {
+        return crate::errors::raise(
+            env,
+            c"ArgumentError",
+            &[crate::errors::Part::Text(b"can't apply refinements to a Proc without a Ruby block")],
+        );
+    };
+    let base = crate::env::block_refinements(crate::block::block_env(block));
+    let active = crate::module_object::refinement::with_providers(env, base, (0..args.len()).map(|i| args.get(i)))?;
+    let copy = crate::block::refined_block(block, active);
+    allocate_proc(crate::object::value_class(proc), Some(copy))
+});
+
 crate::rust_method::rust_method!(nat_rust_proc_binding, |env, proc, _, _, _| {
     let Some(block) = proc_block(proc) else {
         return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"Can't create Binding from C level Proc")]);

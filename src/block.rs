@@ -242,6 +242,19 @@ pub(crate) fn closure_value(env: crate::env::EnvRef, index: usize) -> Value {
     crate::env::env_variable(closure, index)
 }
 
+/// Share the compiled body, parameters and captured locals. The new block
+/// gets fresh invocation state and a private refinement context.
+pub(crate) fn refined_block(block: BlockRef, active: crate::object::Gc<crate::ArrayObject>) -> BlockRef {
+    let parts = block_method_parts(block);
+    let closure = crate::env::refined_closure(parts.env, active);
+    let copy =
+        allocate_block(closure, parts.receiver, parts.checked_function.unwrap_or_else(|| crate::abort()), parts.arity, parts.parameters);
+    if block_is_lambda(block) {
+        nat_rust_block_make_lambda(copy);
+    }
+    copy
+}
+
 pub(crate) fn block_is_lambda(block: BlockRef) -> bool {
     unsafe { (*block_data(block)).block_type != 0 }
 }

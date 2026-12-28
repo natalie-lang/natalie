@@ -84,28 +84,47 @@ crate::rust_method::rust_method!(nat_rust_module_refine, |env, receiver, args, _
 
 fn activate(env: EnvRef, receiver: Value, provider: Value, main: bool) -> RubyResult<Value> {
     let caller = caller_or_self(env);
+    if crate::env::in_refined_scope(caller) {
+        let message: &[u8] = if main {
+            b"main.using is not permitted in a proc with refinements"
+        } else {
+            b"Module#using is not permitted in a proc with refinements"
+        };
+        return raise(env, c"RuntimeError", &[Part::Text(message)]);
+    }
     if crate::env::nat_rust_env_current_method(Some(caller)).is_some() || (main && crate::env::env_lexical_scope(caller).is_some()) {
         let message: &[u8] = if main { b"main.using is permitted only at toplevel" } else { b"Module#using is not permitted in methods" };
         return raise(env, c"RuntimeError", &[Part::Text(message)]);
     }
-    if crate::object::type_of(provider) != crate::object::MODULE {
-        return raise(env, c"TypeError", &[Part::Text(b"expected Module")]);
-    }
-    let lock = GcLock::new();
-    let active = copy_list(refinements(caller))?;
-    for owner in ancestor_owners(ModuleRef::expect(provider)).into_iter().rev() {
-        if let Some(list) = owner.definitions(&lock) {
-            for refinement in entries(list) {
-                if !active_entries(active).any(|item| item == refinement) {
-                    active.push(refinement.value());
-                }
-            }
-        }
-    }
+    let active = with_providers(env, refinements(caller), [provider])?;
     if active.len() > 0 {
         crate::env::activate_refinements(caller, active);
     }
     Ok(receiver)
+}
+
+pub(crate) fn with_providers(
+    env: EnvRef,
+    base: Option<Gc<ArrayObject>>,
+    providers: impl IntoIterator<Item = Value>,
+) -> RubyResult<Gc<ArrayObject>> {
+    let lock = GcLock::new();
+    let active = copy_list(base)?;
+    for provider in providers {
+        if crate::object::type_of(provider) != crate::object::MODULE {
+            return raise(env, c"TypeError", &[Part::Text(b"expected Module")]);
+        }
+        for owner in ancestor_owners(ModuleRef::expect(provider)).into_iter().rev() {
+            if let Some(list) = owner.definitions(&lock) {
+                for refinement in entries(list) {
+                    if !active_entries(active).any(|item| item == refinement) {
+                        active.push(refinement.value());
+                    }
+                }
+            }
+        }
+    }
+    Ok(active)
 }
 
 fn copy_list(list: Option<Gc<ArrayObject>>) -> RubyResult<Gc<ArrayObject>> {

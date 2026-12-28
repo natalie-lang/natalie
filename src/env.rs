@@ -29,6 +29,9 @@ pub(crate) struct EnvReferences {
     match_fiber: u64,
     has_match: bool,
     has_catch: bool,
+    // A Proc#refined closure fixes the refinements for its lexical scope.
+    refined_scope: bool,
+    refined_proc: bool,
     return_target: ReturnTarget,
     compiled: Option<(crate::method::CheckedMethodFn, i64)>,
     // A block may run with a different self while retaining its method's super lookup.
@@ -229,6 +232,8 @@ impl EnvReferences {
             match_fiber: 0,
             has_match: false,
             has_catch: false,
+            refined_scope: false,
+            refined_proc: false,
             return_target: ReturnTarget::NONE,
             compiled: None,
             method_receiver: Value::NIL,
@@ -731,6 +736,7 @@ impl StackEnv {
         references.lexical_scope = scope;
         if !module.is_null() {
             references.refinements = caller.and_then(refinements);
+            references.refined_scope = caller.is_some_and(in_refined_scope);
         }
         references.module = module;
         StackEnv { kind: ENV_CELL_KIND, stack_marked: false, references, file, line: 0, code_location_transparent: false }
@@ -768,6 +774,7 @@ impl StackEnv {
         let mut references = EnvReferences::new(outer);
         references.caller = caller;
         references.refinements = outer.and_then(block_refinements);
+        references.refined_scope = outer.is_some_and(in_refined_scope);
         references.this_block = block;
         references.lexical_scope = scope;
         StackEnv {
@@ -904,6 +911,7 @@ pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
         method: source.method,
         method_receiver: source.method_receiver,
         refinements: source.refinements,
+        refined_scope: source.refined_scope,
         lexical_scope: source.lexical_scope,
         module: source.module,
         return_target: source.return_target,
@@ -922,6 +930,7 @@ pub(crate) fn compiled_closure(env: EnvRef, capture: bool, function: crate::meth
     });
     let mut references = EnvReferences::new(outer);
     references.refinements = refinements(env);
+    references.refined_scope = in_refined_scope(env);
     references.compiled = Some((function, next_point));
     references.lexical_scope = env_lexical_scope(env);
     let (file, line) = env_location(env);
@@ -939,7 +948,32 @@ pub(crate) fn activate_refinements(env: EnvRef, active: Gc<ArrayObject>) {
     }
 }
 
-fn block_refinements(closure: EnvRef) -> Option<Gc<ArrayObject>> {
+pub(crate) fn in_refined_scope(env: EnvRef) -> bool {
+    unsafe { (*nat_rust_env_references(env)).refined_scope }
+}
+
+pub(crate) fn is_refined_proc(closure: EnvRef) -> bool {
+    unsafe { (*nat_rust_env_references(closure)).refined_proc }
+}
+
+pub(crate) fn is_compiled_closure(closure: EnvRef) -> bool {
+    unsafe { (*nat_rust_env_references(closure)).compiled.is_some() }
+}
+
+pub(crate) fn refined_closure(source: EnvRef, active: Gc<ArrayObject>) -> EnvRef {
+    let closure = nat_rust_copy_env(source);
+    share_match_scope(closure, source);
+    let references = unsafe { &mut *nat_rust_env_references(closure) };
+    references.refinements = Some(active);
+    references.refined_scope = true;
+    references.refined_proc = true;
+    closure
+}
+
+pub(crate) fn block_refinements(closure: EnvRef) -> Option<Gc<ArrayObject>> {
+    if is_refined_proc(closure) {
+        return refinements(closure);
+    }
     if let Some(vars) = env_outer(closure).and_then(locals) {
         let value = unsafe { (*vars.as_ptr()).data.activated.load(Ordering::Acquire) };
         if value != Value::NIL.to_bits() {
