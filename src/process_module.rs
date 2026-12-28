@@ -841,6 +841,7 @@ fn resolve_id(env: crate::env::EnvRef, value: Value, group: bool) -> RubyResult<
     Ok(integer_argument(env, value)? as u32)
 }
 
+rust_call!(nat_rust_process_argv0, |_, _, _| Ok(crate::global_env::global_env().argv0()));
 rust_call!(nat_rust_process_pid, |env, _, args| operate(env, ProcessOperation::Pid, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_parent_pid, |env, _, args| operate(env, ProcessOperation::ParentPid, args.get(0), args.get(1)));
 rust_call!(nat_rust_process_uid, |env, _, args| operate(env, ProcessOperation::UserId, args.get(0), args.get(1)));

@@ -103,6 +103,7 @@ module Process
     def pid = self[:pid]
   end
 
+  def argv0 = rust_call!('nat_rust_process_argv0')
   def pid = rust_call!('nat_rust_process_pid')
   def self.last_status = $?
   def ppid = rust_call!('nat_rust_process_parent_pid')
@@ -230,7 +231,8 @@ module Process
     rust_call!('nat_rust_process_exit', 0)
   end
 
-  module_function :pid,
+  module_function :argv0,
+                  :pid,
                   :ppid,
                   :uid,
                   :euid,
