@@ -555,7 +555,7 @@ class RubyGemsTest < Minitest::Test
       RUBY
       stdout, stderr, status = run_cli('-e', code, env:)
       assert status.success?, stderr
-      assert_equal "true\n[[\"0.1.4\", false], [\"3.3.7\", false]]\n[2, 3, 5, 7]\n\"apples\"\n", stdout
+      assert_equal "true\n[[\"0.1.4\", false], [\"3.4.0\", false]]\n[2, 3, 5, 7]\n\"apples\"\n", stdout
     end
   end
 
