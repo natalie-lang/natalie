@@ -22,9 +22,12 @@ class String
     check_bit_order(lsb_first)
     first, stop = bit_bounds(offset, length, omitted)
     value = Integer.try_convert(value) or raise TypeError, 'expected an Integer'
-    stop = check_bit_write(first, stop)
+    stop = check_bit_write(offset, first, stop, omitted)
     width = [stop - first, 0].max
-    raise RangeError, "#{value} out of #{width}-bit range" if value.negative? || value.bit_length > width
+    if value.negative? || value.bit_length > width
+      label = value.bit_length > 62 ? 'bignum' : value
+      raise RangeError, "#{label} out of #{width}-bit range"
+    end
 
     each_bit_mask(first, stop, lsb_first) do |index, mask, shift, position|
       bits = ((value >> position) << shift) & mask
@@ -35,7 +38,10 @@ class String
   def bit_index(bit, offset = 0, length = (omitted = true), lsb_first: true)
     check_bit_order(lsb_first)
     bit = Integer.try_convert(bit) or raise TypeError, 'expected an Integer'
-    raise ArgumentError, "expected 0 or 1 as bit: #{bit}" unless bit == 0 || bit == 1
+    unless bit == 0 || bit == 1
+      detail = ": #{bit}" if bit.bit_length <= 62
+      raise ArgumentError, "expected 0 or 1 as bit#{detail}"
+    end
 
     if omitted && !offset.is_a?(Range)
       first = bit_offset(offset)
@@ -130,10 +136,22 @@ class String
     end
   end
 
-  private def bit_offset(index)
+  # Avoid inspecting arbitrary range endpoints or printing huge integers.
+  private def bit_range_error(range)
+    if [range.begin, range.end].all? { |n| n.nil? || (n.is_a?(Integer) && n.bit_length <= (n.negative? ? 62 : 64)) }
+      raise IndexError, "bit range #{range.inspect} out of string"
+    end
+    raise IndexError, 'bit range out of string'
+  end
+
+  private def bit_offset(index, range = nil)
     index = Integer.try_convert(index) or raise TypeError, 'expected an Integer'
-    raise IndexError, 'bit index out of string' if index.negative?
-    raise ArgumentError, 'bit offset out of representable range' if index.bit_length > 64
+    if index.negative?
+      bit_range_error(range) if range
+      detail = " #{index}" if index.bit_length <= 62
+      raise IndexError, "bit offset#{detail} out of string"
+    end
+    raise ArgumentError, "bit #{range ? 'range' : 'offset'} out of representable range" if index.bit_length > 64
     index
   end
 
@@ -142,31 +160,38 @@ class String
   private def bit_bounds(offset, length, omitted)
     if offset.is_a?(Range)
       raise ArgumentError, 'bit length not allowed with a Range' unless omitted
-      first = offset.begin.nil? ? 0 : bit_offset(offset.begin)
-      stop = bit_offset(offset.end) + (offset.exclude_end? ? 0 : 1) unless offset.end.nil?
+      first = offset.begin.nil? ? 0 : bit_offset(offset.begin, offset)
+      stop = bit_offset(offset.end, offset) + (offset.exclude_end? ? 0 : 1) unless offset.end.nil?
     else
       first = bit_offset(offset)
       length = omitted ? 1 : Integer.try_convert(length)
       raise TypeError, 'expected an Integer' unless length
-      raise ArgumentError, 'negative bit length' if length.negative?
+      if length.negative?
+        detail = " #{length}" if length.bit_length <= 62
+        raise ArgumentError, "negative bit length#{detail}"
+      end
       raise ArgumentError, 'bit length out of representable range' if length.bit_length > 64
       stop = first + length
     end
     [first, stop]
   end
 
-  private def check_bit_write(first, stop)
+  private def check_bit_write(offset, first, stop, omitted)
     raise FrozenError, "can't modify frozen String" if frozen?
     limit = bytesize * 8
     stop ||= limit
-    raise IndexError, 'bit range out of string' if first > limit || stop > limit
+    if first > limit || stop > limit
+      bit_range_error(offset) if offset.is_a?(Range)
+      detail = " with length #{stop - first}" unless omitted || first > limit
+      raise IndexError, "bit offset #{first}#{detail} out of string"
+    end
     stop
   end
 
   private def update_bit_region(offset, length, omitted, lsb_first, &block)
     check_bit_order(lsb_first)
     first, stop = bit_bounds(offset, length, omitted)
-    each_bit_mask(first, check_bit_write(first, stop), lsb_first, &block)
+    each_bit_mask(first, check_bit_write(offset, first, stop, omitted), lsb_first, &block)
   end
 
   # The shift locates the field within the byte. The position locates
