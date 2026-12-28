@@ -860,6 +860,7 @@ gen.rust_binding('ObjectSpace::WeakMap', 'size', 'nat_rust_weak_map_size', argc:
 gen.rust_binding('ObjectSpace::WeakMap', 'inspect', 'nat_rust_weak_map_inspect', argc: 0)
 
 gen.rust_binding('Proc', '==', 'nat_rust_proc_eq', argc: 1, aliases: ['eql?'])
+gen.rust_binding('Proc', 'hash', 'nat_rust_proc_hash', argc: 0)
 gen.rust_binding('Proc', 'initialize', 'nat_rust_proc_initialize', argc: 0, pass_block: true)
 gen.rust_binding('Proc', 'binding', 'nat_rust_proc_binding', argc: 0)
 gen.rust_binding('Proc', 'arity', 'nat_rust_proc_arity', argc: 0)

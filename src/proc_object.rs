@@ -77,7 +77,21 @@ crate::rust_method::rust_method!(nat_rust_proc_refined, |env, proc, args, _, _| 
     };
     let base = crate::env::block_refinements(crate::block::block_env(block));
     let active = crate::module_object::refinement::with_providers(env, base, (0..args.len()).map(|i| args.get(i)))?;
-    let copy = crate::block::refined_block(block, active);
+    // Equality uses the original block and every provider in order, including
+    // duplicates and modules that currently define no refinements.
+    let _lock = crate::gc::GcLock::new();
+    let key = match crate::block::refinement_key(block) {
+        Some(previous) => previous.copy()?,
+        None => {
+            let key = Gc::<ArrayObject>::create(args.len() + 1)?.0;
+            key.push(new_proc(Some(block))?);
+            key
+        }
+    };
+    for i in 0..args.len() {
+        key.push(args.get(i));
+    }
+    let copy = crate::block::refined_block(block, active, key);
     allocate_proc(crate::object::value_class(proc), Some(copy))
 });
 
@@ -200,9 +214,42 @@ crate::rust_method::rust_method!(nat_rust_proc_call_method, |env, proc, args, _,
 crate::rust_method::rust_method!(nat_rust_proc_lambda_p, |_, proc, _, _, _| Ok(Value::from_bool(parts(proc).lambda)));
 crate::rust_method::rust_method!(nat_rust_proc_arity, |_, proc, _, _, _| Ok(Value::from_fixnum(proc_arity(proc) as i64)));
 crate::rust_method::rust_method!(nat_rust_proc_to_proc, |_, proc, _, _, _| Ok(proc));
+fn proc_identity(proc: Value) -> (Option<crate::block::BlockRef>, Option<Gc<ArrayObject>>) {
+    let block = proc_block(proc);
+    match block.and_then(crate::block::refinement_key) {
+        Some(key) => (key.get(0).and_then(proc_block), Some(key)),
+        None => (block, None),
+    }
+}
+
+crate::rust_method::rust_method!(nat_rust_proc_hash, |_, proc, _, _, _| {
+    let (source, key) = proc_identity(proc);
+    let mut bits = crate::gc::cell_ptr(source) as u64;
+    if let Some(key) = key {
+        for i in 1..key.len() {
+            bits = bits.rotate_left(13) ^ key.get(i).unwrap().to_bits();
+        }
+    }
+    Ok(Value::from_fixnum(crate::value::identity_hash(bits) as i64 >> 1))
+});
+
 crate::rust_method::rust_method!(nat_rust_proc_eq, |_, proc, args, _, _| {
     let other = args.get(0);
-    Ok(Value::from_bool(is_proc(other) && parts(other).block == parts(proc).block))
+    if !is_proc(other) {
+        return Ok(Value::from_bool(false));
+    }
+    let (a, left) = proc_identity(proc);
+    let (b, right) = proc_identity(other);
+    Ok(Value::from_bool(
+        a == b
+            && match (left, right) {
+                (None, None) => true,
+                (Some(x), Some(y)) => {
+                    x.len() == y.len() && (1..x.len()).all(|i| x.get(i).unwrap().to_bits() == y.get(i).unwrap().to_bits())
+                }
+                _ => false,
+            },
+    ))
 });
 crate::rust_method::rust_method!(nat_rust_proc_source_location, |_, proc, _, _, _| {
     let parts = parts(proc);
