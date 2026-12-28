@@ -99,11 +99,18 @@ impl NativeArgs {
     }
 
     /// Drops a trailing empty keyword hash.
+    #[inline]
     pub(crate) fn drop_empty_keywords(&self) {
         let cursor = &self.cursor;
         if cursor.keyword_index.get() == -1 || cursor.len.get() == 0 {
             return;
         }
+        self.check_empty_keywords();
+    }
+
+    #[inline(never)]
+    fn check_empty_keywords(&self) {
+        let cursor = &self.cursor;
         let hash = cursor.keyword_value();
         if crate::object::type_of(hash) == crate::object::HASH && crate::hash_object::hash_len(hash) == 0 {
             cursor.remove_keyword();
