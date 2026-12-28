@@ -2,16 +2,32 @@ class String
   alias replace initialize_copy
   alias slice []
 
-  def bit_get(index, lsb_first: true)
+  def bit_get(offset, length = (omitted = true), lsb_first: true)
     check_bit_order(lsb_first)
-    index = bit_index(index)
-    byte = getbyte(index / 8)
-    byte && byte[lsb_first ? index % 8 : 7 - index % 8]
+    return single_bit(offset, lsb_first) if omitted && !offset.is_a?(Range)
+
+    first, stop = bit_bounds(offset, length, omitted)
+    limit = bytesize * 8
+    stop ||= limit
+    return nil if first > limit || stop > limit
+
+    value = 0
+    each_bit_mask(first, stop, lsb_first) do |index, mask, shift, position|
+      value |= ((getbyte(index) & mask) >> shift) << position
+    end
+    value
   end
 
   def bit_set?(index, lsb_first: true)
-    bit = bit_get(index, lsb_first: lsb_first)
+    check_bit_order(lsb_first)
+    bit = single_bit(index, lsb_first)
     bit == 1 unless bit.nil?
+  end
+
+  private def single_bit(offset, lsb_first)
+    index = bit_offset(offset)
+    return nil if index >= bytesize * 8
+    getbyte(index / 8)[lsb_first ? index % 8 : 7 - index % 8]
   end
 
   def bit_count(
@@ -29,8 +45,10 @@ class String
     return each_byte.sum(&:bit_count) if whole
     raise ArgumentError, 'no bit length given' if omitted && !offset.is_a?(Range)
 
+    first, stop = bit_bounds(offset, length, omitted)
+    limit = bytesize * 8
     count = 0
-    each_bit_mask(offset, length, omitted, lsb_first, false) do |index, mask|
+    each_bit_mask(first, [stop || limit, limit].min, lsb_first) do |index, mask|
       count += (getbyte(index) & mask).bit_count
     end
     count
@@ -44,7 +62,7 @@ class String
     ),
     lsb_first: true
   )
-    each_bit_mask(offset, length, omitted, lsb_first, true) { |index, mask| setbyte(index, getbyte(index) | mask) }
+    update_bit_region(offset, length, omitted, lsb_first) { |index, mask| setbyte(index, getbyte(index) | mask) }
   end
 
   def bit_clear(
@@ -55,7 +73,7 @@ class String
     ),
     lsb_first: true
   )
-    each_bit_mask(offset, length, omitted, lsb_first, true) { |index, mask| setbyte(index, getbyte(index) & ~mask) }
+    update_bit_region(offset, length, omitted, lsb_first) { |index, mask| setbyte(index, getbyte(index) & ~mask) }
   end
 
   def bit_flip(
@@ -66,7 +84,7 @@ class String
     ),
     lsb_first: true
   )
-    each_bit_mask(offset, length, omitted, lsb_first, true) { |index, mask| setbyte(index, getbyte(index) ^ mask) }
+    update_bit_region(offset, length, omitted, lsb_first) { |index, mask| setbyte(index, getbyte(index) ^ mask) }
   end
 
   private def check_bit_order(order)
@@ -75,39 +93,56 @@ class String
     end
   end
 
-  private def bit_index(index)
+  private def bit_offset(index)
     index = Integer.try_convert(index) or raise TypeError, 'expected an Integer'
     raise IndexError, 'bit index out of string' if index.negative?
+    raise ArgumentError, 'bit offset out of representable range' if index.bit_length > 64
     index
   end
 
-  # Visit one byte at a time. The first and last byte may be partial.
-  private def each_bit_mask(offset, length, omitted, lsb_first, writing)
-    check_bit_order(lsb_first)
-    limit = bytesize * 8
+  # Return an exclusive end, leaving open-ended ranges unresolved until
+  # all arguments have been coerced (to_int can resize the receiver).
+  private def bit_bounds(offset, length, omitted)
     if offset.is_a?(Range)
       raise ArgumentError, 'bit length not allowed with a Range' unless omitted
-      first = offset.begin.nil? ? 0 : bit_index(offset.begin)
-      stop = offset.end.nil? ? limit : bit_index(offset.end) + (offset.exclude_end? ? 0 : 1)
+      first = offset.begin.nil? ? 0 : bit_offset(offset.begin)
+      stop = bit_offset(offset.end) + (offset.exclude_end? ? 0 : 1) unless offset.end.nil?
     else
-      first = bit_index(offset)
+      first = bit_offset(offset)
       length = omitted ? 1 : Integer.try_convert(length)
       raise TypeError, 'expected an Integer' unless length
       raise ArgumentError, 'negative bit length' if length.negative?
+      raise ArgumentError, 'bit length out of representable range' if length.bit_length > 64
       stop = first + length
     end
+    [first, stop]
+  end
 
-    if writing
-      raise IndexError, 'bit range out of string' if first > limit || stop > limit
-      raise FrozenError, "can't modify frozen String" if frozen?
-    end
-    stop = limit if stop > limit
-    while first < stop
-      shift = first % 8
-      width = [8 - shift, stop - first].min
-      mask = ((1 << width) - 1) << (lsb_first ? shift : 8 - shift - width)
-      yield first / 8, mask
-      first += width
+  private def check_bit_write(first, stop)
+    raise FrozenError, "can't modify frozen String" if frozen?
+    limit = bytesize * 8
+    stop ||= limit
+    raise IndexError, 'bit range out of string' if first > limit || stop > limit
+    stop
+  end
+
+  private def update_bit_region(offset, length, omitted, lsb_first, &block)
+    check_bit_order(lsb_first)
+    first, stop = bit_bounds(offset, length, omitted)
+    each_bit_mask(first, check_bit_write(first, stop), lsb_first, &block)
+  end
+
+  # The shift locates the field within the byte. The position locates
+  # those same bits within the Integer read or written by bit_get/bit_put.
+  private def each_bit_mask(first, stop, lsb_first)
+    cursor = first
+    while cursor < stop
+      offset = cursor % 8
+      width = [8 - offset, stop - cursor].min
+      shift = lsb_first ? offset : 8 - offset - width
+      position = lsb_first ? cursor - first : stop - cursor - width
+      yield cursor / 8, ((1 << width) - 1) << shift, shift, position
+      cursor += width
     end
     self
   end
