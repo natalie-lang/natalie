@@ -1430,6 +1430,45 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_autoload_relative_packages_the_feature_but_defers_execution
+    Dir.mktmpdir('natalie-autoload-relative') do |dir|
+      driver = File.join(dir, 'main.rb')
+      feature = File.join(dir, 'answer.rb')
+      executable = File.join(dir, 'main')
+      File.write(feature, "puts :loading\nmodule Lazy; Answer = 42; end\n")
+      File.write(driver, <<~'RUBY')
+        module Lazy
+          autoload_relative :Answer, './answer'
+        end
+        puts Lazy.autoload?(:Answer)
+        GC.start
+        p Lazy::Answer
+        p Lazy::Answer
+        p Lazy.autoload?(:Answer)
+      RUBY
+
+      _, stderr, status = run_cli('-c', executable, 'main.rb', chdir: dir)
+      assert status.success?, stderr
+      File.unlink(driver, feature)
+      stdout, stderr, status = Open3.capture3(executable, chdir: ROOT)
+      assert status.success?, stderr
+      assert_equal "#{File.join(File.realpath(dir), 'answer')}\nloading\n42\n42\nnil\n", stdout
+    end
+  end
+
+  def test_autoload_relative_missing_feature_fails_only_on_lookup
+    assert_program(<<~'RUBY', "true\nmissing\ntrue\n")
+      autoload_relative :Later, 'absent-feature'
+      p Object.const_defined?(:Later, false)
+      begin
+        Later
+      rescue LoadError
+        puts :missing
+      end
+      p autoload?(:Later) == File.expand_path('absent-feature')
+    RUBY
+  end
+
   def test_compiled_constant_reads_return_checked_autoload_and_missing_exits
     Dir.mktmpdir('natalie-llvm-autoload') do |dir|
       file = File.join(dir, 'exit.rb')

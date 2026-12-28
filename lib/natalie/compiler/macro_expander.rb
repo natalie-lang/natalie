@@ -42,7 +42,9 @@ module Natalie
       # Eval-like calls that can take a static string or a block
       EVALISH_STRING_TO_BLOCK = %i[class_eval instance_eval module_eval].freeze
 
-      MACROS = %i[autoload eval gem include_str! load require require_relative].concat(EVALISH_STRING_TO_BLOCK).freeze
+      MACROS = %i[autoload autoload_relative eval gem include_str! load require require_relative].concat(
+        EVALISH_STRING_TO_BLOCK,
+      ).freeze
 
       def expand(call_node, locals:, depth:, file:)
         if call_node.receiver.nil?
@@ -72,6 +74,16 @@ module Natalie
           end
           imports[name] = macro
         end
+      end
+
+      # Literal eval strings share the caller's locals, but have no real
+      # filename. A file required inside the eval has its own context.
+      def within_eval(path)
+        previous = @eval_path
+        @eval_path = path
+        yield
+      ensure
+        @eval_path = previous
       end
 
       def within_code_macro(macro)
@@ -163,6 +175,8 @@ module Natalie
       # "Hidden macros" are just regular-looking Ruby code we intercept at compile-time.
       # We will try to support common Ruby idioms here that cannot be done at runtime.
       def get_hidden_macro_name(node)
+        return :autoload_relative if node.name == :autoload_relative
+
         if node.type == :call_node && node.receiver&.type == :global_variable_read_node &&
              %i[$LOAD_PATH $:].include?(node.receiver.name) && %i[<< unshift].include?(node.name)
           :update_load_path
@@ -206,6 +220,29 @@ module Natalie
         end
 
         [:autoload_const, const, path, body]
+      end
+
+      # Compile the feature like require_relative, but pass its body to the
+      # normal Ruby method so registration stays lazy and honors the receiver.
+      def macro_autoload_relative(expr:, current_path:, **)
+        args = expr.arguments&.arguments || []
+        return expr unless args.size == 2
+        if @eval_path == current_path || current_path.start_with?('(eval at ')
+          return(
+            drop_load_error(
+              'cannot infer basepath (autoload_relative called without file context)',
+              location: expr.location,
+            )
+          )
+        end
+
+        path = static_load_path(args.last, current_path:)
+        feature = find_feature(path, base: File.dirname(current_path), search: false) if path
+        return expr.copy(block: nil) unless feature
+
+        body = load_file(feature, require_once: true, location: expr.location)
+        block = Prism::BlockNode.new(nil, nil, expr.location, 0, [], nil, body, expr.location, expr.location)
+        expr.copy(block:)
       end
 
       def macro_require(expr:, current_path:, **)
@@ -393,6 +430,7 @@ module Natalie
             closure = Prism.call_node(receiver: nil, name: :lambda, location: node.location, block: block)
             ast = Prism.call_node(receiver: closure, name: :call, location: node.location)
           end
+          ast = [:eval_source, ast]
           if result.warnings.empty?
             ast
           else
@@ -515,7 +553,7 @@ module Natalie
             0,
             nil,
             nil,
-            result.ast.statements,
+            [:eval_source, result.ast.statements],
             expr.arguments.child_nodes.first.opening_loc,
             expr.arguments.child_nodes.first.closing_loc,
           )

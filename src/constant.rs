@@ -490,6 +490,49 @@ pub(crate) fn nat_rust_query_constant_path(
     outcome
 }
 
+// Kernel's autoload methods use the enclosing lexical module, or Object at top level.
+fn autoload_scope(env: crate::env::EnvRef) -> Value {
+    let module = crate::env::caller_lexical_scope(env)
+        .map(|scope| lexical_scope::links(scope).1)
+        .unwrap_or_else(|| crate::global_env::global_env().class(crate::object::BuiltinClass::Object));
+    Value::from_bits(module as u64)
+}
+
+crate::rust_method::rust_method!(nat_rust_kernel_autoload_p, |env, _, args, _, _| {
+    nat_rust_query_autoload(env, autoload_scope(env), args.get(0), args.len() < 2 || args.get(1).is_truthy())
+});
+
+crate::rust_method::rust_method!(nat_rust_kernel_autoload_relative, |env, _, args, _, block| {
+    autoload_relative(env, autoload_scope(env), args.get(0), args.get(1), block.cell())
+});
+
+crate::rust_method::rust_method!(nat_rust_module_autoload_relative, |env, owner, args, _, block| {
+    autoload_relative(env, owner, args.get(0), args.get(1), block.cell())
+});
+
+fn autoload_relative(
+    env: crate::env::EnvRef,
+    owner: Value,
+    name: Value,
+    file: Value,
+    loader: Option<crate::block::BlockRef>,
+) -> RubyResult<Value> {
+    let name = crate::module_object::symbol_argument(env, name)?;
+    let file = crate::dir_object::path_argument(env, file)?;
+    let path = crate::file_object::relative_feature_path(env, file)?;
+    nat_rust_validate_constant_name(env, name.to_bits() as *mut c_void)?;
+    let owner = crate::module_object::ModuleRef::from_value(owner).unwrap_or_else(|| crate::abort());
+    // An absent feature fails on lookup, never at registration.
+    let loader = loader.unwrap_or_else(|| crate::block::native_block(owner.value(), missing_autoload, path, 0));
+    let lock = crate::gc::GcLock::new();
+    register_autoload(&lock, env, owner, crate::symbol_object::SymbolRef::expect(name), loader, path)
+}
+
+unsafe extern "C" fn missing_autoload(env: crate::env::EnvRef, _: Value, path: Value, payload: &mut u64) -> Status {
+    use crate::errors::Part;
+    write_value_outcome(crate::errors::raise(env, c"LoadError", &[Part::Text(b"cannot load such file -- "), Part::Display(path)]), payload)
+}
+
 pub(crate) fn register_autoload(
     lock: &crate::gc::GcLock,
     env: crate::env::EnvRef,

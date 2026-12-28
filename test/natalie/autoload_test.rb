@@ -18,6 +18,10 @@ module Foo
   autoload :Partial, 'autoload/partial'
   autoload :ThrowFirst, 'autoload/throw_first'
   autoload :Early, 'autoload/early'
+
+  def self.pending_query
+    Kernel.autoload?(:Query)
+  end
 end
 
 describe 'autoload' do
@@ -101,6 +105,13 @@ describe 'autoload' do
     $missing_loaded.should == nil
     -> { Foo::Missing }.should raise_error(NameError, /uninitialized constant Foo::Missing/)
     $missing_loaded.should == true
+  end
+end
+
+describe 'Kernel.autoload?' do
+  it 'queries the lexical module of the caller' do
+    Foo.pending_query.should == 'autoload/query'
+    Kernel.autoload?(:Query).should == nil
   end
 end
 

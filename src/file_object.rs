@@ -81,6 +81,37 @@ fn push_normalized(output: &mut Bytes, path: &[u8]) -> ByteResult<()> {
     Ok(())
 }
 
+/// Resolve a feature beside the source file without expanding a leading tilde.
+pub(crate) fn relative_feature_path(env: crate::env::EnvRef, path: Value) -> RubyResult<Value> {
+    let (file, _) = crate::env::env_file_line(env);
+    if file.is_null() {
+        return crate::errors::raise(
+            env,
+            c"LoadError",
+            &[crate::errors::Part::Text(b"cannot infer basepath (autoload_relative called without file context)")],
+        );
+    }
+    let file = unsafe { core::ffi::CStr::from_ptr(file) }.to_bytes();
+    let path = path.to_bits() as *mut c_void;
+    let bytes = bytes_of(path);
+    let mut absolute = Bytes::new();
+    if !bytes.starts_with(b"/") {
+        if !file.starts_with(b"/") {
+            push_current_directory(env, &mut absolute)?;
+            if absolute.last() != Some(b'/') {
+                absolute.push(b'/')?;
+            }
+        }
+        if let Some(slash) = file.iter().rposition(|&c| c == b'/') {
+            absolute.extend(&file[..=slash])?;
+        }
+    }
+    absolute.extend(&bytes)?;
+    let mut normalized = Bytes::new();
+    push_normalized(&mut normalized, &absolute)?;
+    crate::string_object::string_from_slice(&normalized, crate::string_object::string_encoding(path))
+}
+
 fn expand_path(env: crate::env::EnvRef, path: *mut c_void, directory: *mut c_void) -> RubyResult<Value> {
     let path_bytes = bytes_of(path);
     let mut expanded = Bytes::new();

@@ -1220,7 +1220,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/kernel/__method___spec.rb
 - [x] core/kernel/abort_spec.rb
 - [-] core/kernel/at_exit_spec.rb
-- [ ] core/kernel/autoload_relative_spec.rb
+- [x] core/kernel/autoload_relative_spec.rb
 - [ ] core/kernel/autoload_spec.rb
 - [-] core/kernel/backtick_spec.rb
 - [ ] core/kernel/binding_spec.rb
@@ -1450,7 +1450,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [-] core/module/attr_reader_spec.rb
 - [-] core/module/attr_spec.rb
 - [-] core/module/attr_writer_spec.rb
-- [ ] core/module/autoload_relative_spec.rb
+- [-] core/module/autoload_relative_spec.rb
 - [ ] core/module/autoload_spec.rb
 - [-] core/module/case_compare_spec.rb
 - [ ] core/module/class_eval_spec.rb
