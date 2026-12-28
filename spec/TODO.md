@@ -651,7 +651,7 @@ one example and checking for expected failures in its dependencies, mark it
 ### core/exception
 
 - [x] core/exception/backtrace_locations_spec.rb
-- [-] core/exception/backtrace_spec.rb
+- [x] core/exception/backtrace_spec.rb
 - [x] core/exception/case_compare_spec.rb
 - [x] core/exception/cause_spec.rb
 - [-] core/exception/detailed_message_spec.rb

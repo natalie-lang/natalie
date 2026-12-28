@@ -286,17 +286,15 @@ describe "The rescue keyword" do
   end
 
   it "rescues the exception in the deepest rescue block declared to handle the appropriate exception type" do
-    NATFIXME 'rescues the exception in the deepest rescue block declared to handle the appropriate excep', exception: SpecFailedException do
+    begin
       begin
-        begin
-          RescueSpecs.raise_standard_error
-        rescue ArgumentError
-        end
-      rescue StandardError => e
-        e.backtrace.first.should =~ /:in [`'](?:RescueSpecs\.)?raise_standard_error'/
-      else
-        fail("exception wasn't handled by the correct rescue block")
+        RescueSpecs.raise_standard_error
+      rescue ArgumentError
       end
+    rescue StandardError => e
+      e.backtrace.first.should =~ /:in [`'](?:RescueSpecs\.)?raise_standard_error'/
+    else
+      fail("exception wasn't handled by the correct rescue block")
     end
   end
 
