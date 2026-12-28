@@ -8,61 +8,61 @@
 +    return rb_intern_const("@metadata");
 --- a/ext/digest/digest.c
 +++ b/ext/digest/digest.c
-@@ -144 +144 @@
+@@ -150 +150 @@
 -NORETURN(static void rb_digest_instance_method_unimpl(VALUE self, const char *method));
 +static _Noreturn void rb_digest_instance_method_unimpl(VALUE self, const char *method);
-@@ -156,2 +156,2 @@
+@@ -162,2 +162,2 @@
 -    rb_raise(rb_eRuntimeError, "%s does not implement %s()",
 -             rb_obj_classname(self), method);
 +    VALUE name = rb_obj_as_string(rb_obj_class(self));
 +    rb_raise(rb_eRuntimeError, "%s does not implement %s()", StringValueCStr(name), method);
-@@ -225 +225 @@
+@@ -231 +231 @@
 -    VALUE clone = rb_obj_clone(self);
 +    VALUE clone = rb_funcall(self, rb_intern("clone"), 0);
-@@ -253 +253 @@
+@@ -259 +259 @@
 -        value = rb_funcall(rb_obj_clone(self), id_finish, 0);
 +        value = rb_funcall(rb_funcall(self, rb_intern("clone"), 0), id_finish, 0);
-@@ -298 +298 @@
+@@ -304 +304 @@
 -        value = rb_funcall(rb_obj_clone(self), id_finish, 0);
 +        value = rb_funcall(rb_funcall(self, rb_intern("clone"), 0), id_finish, 0);
-@@ -342 +341,0 @@
+@@ -348 +347,0 @@
 -    size_t digest_len = 32;	/* about this size at least */
-@@ -345 +344,2 @@
+@@ -351 +350,2 @@
 -    cname = rb_obj_classname(self);
 +    VALUE class_name = rb_class_name(rb_obj_class(self));
 +    cname = StringValueCStr(class_name);
-@@ -348,2 +348 @@
+@@ -354,2 +354 @@
 -    str = rb_str_buf_new(2 + strlen(cname) + 2 + digest_len * 2 + 1);
 -    rb_str_buf_cat2(str, "#<");
 +    str = rb_str_new_cstr("#<");
-@@ -372 +371 @@
+@@ -378 +377 @@
 -    if (rb_obj_is_kind_of(other, rb_mDigest_Instance) == Qtrue) {
 +    if (rb_obj_is_kind_of(other, rb_mDigest_Instance)) {
-@@ -386 +385 @@
+@@ -392 +391 @@
 -        rb_str_cmp(str1, str2) == 0) {
 +        RTEST(rb_funcall(str1, rb_intern("=="), 1, str2))) {
-@@ -473 +472 @@
+@@ -479 +478 @@
 -    rb_obj_call_init(obj, argc, argv);
 +    rb_funcallv(obj, rb_intern("initialize"), argc, argv);
-@@ -546 +545 @@
--RUBY_FUNC_EXPORTED VALUE
+@@ -552 +551 @@
+-RB_DIGEST_WRAP_METADATA_LINKAGE VALUE
 +VALUE
-@@ -549 +548 @@
+@@ -555 +554 @@
 -    return rb_obj_freeze(TypedData_Wrap_Struct(0, &metadata_type, (void *)meta));
 +    return rb_obj_freeze(TypedData_Wrap_Struct(rb_cObject, &metadata_type, (void *)meta));
-@@ -577,3 +576,2 @@
+@@ -583,3 +582,2 @@
 -    for (p = klass; !NIL_P(p); p = rb_class_superclass(p)) {
 -        if (rb_ivar_defined(p, id_metadata)) {
 -            obj = rb_ivar_get(p, id_metadata);
 +    for (p = klass; !NIL_P(p); p = rb_funcall(p, rb_intern("superclass"), 0)) {
 +        if (!NIL_P(obj = rb_ivar_get(p, id_metadata))) {
-@@ -769,0 +768,2 @@
+@@ -775,0 +774,2 @@
 +static void InitVM_digest(void);
 +
-@@ -781 +781 @@
+@@ -787 +787 @@
 -    InitVM(digest);
 +    InitVM_digest();
-@@ -784 +784 @@
+@@ -790 +790 @@
 -void
 +static void
 --- a/ext/digest/digest_conf.rb
@@ -158,7 +158,8 @@
 @@ -166,2 +160,0 @@
 -#ifndef NOPROTO
 -
-@@ -186,34 +178,0 @@
+@@ -185,34 +177,0 @@
+-
 -#else /* NOPROTO */
 -
 -int SHA256_Init();
@@ -192,4 +193,3 @@
 -char* SHA512_Data();
 -
 -#endif /* NOPROTO */
--
