@@ -324,6 +324,7 @@ pub(crate) fn nat_rust_run_block_checked(
     run_block(block, env, args, passed_block, receiver, None, payload)
 }
 
+#[inline(always)]
 pub(crate) fn run_block(
     block: BlockRef,
     env: crate::env::EnvRef,
