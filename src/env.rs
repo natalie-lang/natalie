@@ -10,6 +10,18 @@ use core::ffi::{c_char, c_void};
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
+// Static LLVM metadata for a Ruby block or method. Both paths are
+// NUL-terminated constants. Evaluated code has no absolute path.
+#[repr(C)]
+pub(crate) struct SourceRange {
+    pub(crate) path: *const c_char,
+    pub(crate) absolute_path: *const c_char,
+    pub(crate) start_line: i32,
+    pub(crate) start_column: i32,
+    pub(crate) end_line: i32,
+    pub(crate) end_column: i32,
+}
+
 // Stack frames and captured environments use the same reference layout.
 #[repr(C)]
 pub(crate) struct EnvReferences {
@@ -30,7 +42,7 @@ pub(crate) struct EnvReferences {
     has_match: bool,
     has_catch: bool,
     return_target: ReturnTarget,
-    compiled: Option<(crate::method::CheckedMethodFn, i64)>,
+    compiled: Option<(crate::method::CheckedMethodFn, Option<&'static SourceRange>)>,
     // A block may run with a different self while retaining its method's super lookup.
     method_receiver: Value,
 }
@@ -238,7 +250,7 @@ impl EnvReferences {
 
 // The body and its local next target are native metadata. Keep them
 // out of the Ruby locals table, including when define_method copies a block.
-pub(crate) fn compiled_body(closure: EnvRef) -> (crate::method::CheckedMethodFn, i64) {
+pub(crate) fn compiled_body(closure: EnvRef) -> (crate::method::CheckedMethodFn, Option<&'static SourceRange>) {
     unsafe { (*nat_rust_env_references(closure)).compiled }.unwrap_or_else(|| crate::abort())
 }
 
@@ -913,7 +925,12 @@ pub(crate) fn nat_rust_copy_env(source: EnvRef) -> EnvRef {
     allocate_env(EnvData { references, file: data.file, line: data.line, transparent: data.transparent })
 }
 
-pub(crate) fn compiled_closure(env: EnvRef, capture: bool, function: crate::method::CheckedMethodFn, next_point: i64) -> EnvRef {
+pub(crate) fn compiled_closure(
+    env: EnvRef,
+    capture: bool,
+    function: crate::method::CheckedMethodFn,
+    range: Option<&'static SourceRange>,
+) -> EnvRef {
     let outer = capture.then(|| {
         if env_method(env).is_none() {
             ensure_locals(env, 0);
@@ -922,7 +939,7 @@ pub(crate) fn compiled_closure(env: EnvRef, capture: bool, function: crate::meth
     });
     let mut references = EnvReferences::new(outer);
     references.refinements = refinements(env);
-    references.compiled = Some((function, next_point));
+    references.compiled = Some((function, range));
     references.lexical_scope = env_lexical_scope(env);
     let (file, line) = env_location(env);
     let closure = allocate_env(EnvData { references, file, line, transparent: true });
