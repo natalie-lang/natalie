@@ -1,5 +1,8 @@
 use crate::{module_object, nat_rust_visit_cell, RubyResult, Value};
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, BTreeSet},
+    vec::Vec,
+};
 use core::{
     ffi::{c_int, c_void},
     ptr,
@@ -179,6 +182,35 @@ crate::rust_method::rust_method!(nat_rust_class_subclasses_method, |_, class, _,
     });
     Ok(result)
 });
+
+crate::rust_method::rust_method!(nat_rust_module_descendants, |_, root, _, _, _| {
+    let (array, result) = crate::object::Gc::<crate::array_object::ArrayObject>::create(0)?;
+    let lock = crate::gc::GcLock::new();
+    SUBCLASSES.with_ref(|classes| {
+        // Multiple mixin paths can reach the same owner. Visit it once,
+        // without invoking Ruby equality or recursing down deep class trees.
+        let mut seen = BTreeSet::new();
+        seen.insert(root.to_bits());
+        let mut pending = alloc::vec![root];
+        while let Some(parent) = pending.pop() {
+            let mut add = |child: Value| {
+                if seen.insert(child.to_bits()) {
+                    array.push(child);
+                    pending.push(child);
+                }
+            };
+            if crate::object::type_of(parent) == crate::object::MODULE {
+                module_object::ModuleRef::expect(parent).each_includer(&lock, add);
+            } else if let Some(subclasses) = classes.get(&parent.to_bits()) {
+                for &child in subclasses {
+                    add(child);
+                }
+            }
+        }
+    });
+    Ok(result)
+});
+
 crate::rust_method::rust_method!(nat_rust_class_attached_object, |env, class, _, _, _| {
     use crate::errors::{raise, Part};
     let (singleton, _, attached) = class_kind(class);
