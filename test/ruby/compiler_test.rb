@@ -1452,7 +1452,7 @@ class CompilerTest < Minitest::Test
       File.unlink(driver, feature)
       stdout, stderr, status = Open3.capture3(executable, chdir: ROOT)
       assert status.success?, stderr
-      assert_equal "#{File.join(dir, 'answer')}\nloading\n42\n42\nnil\n", stdout
+      assert_equal "#{File.join(File.realpath(dir), 'answer')}\nloading\n42\n42\nnil\n", stdout
     end
   end
 
