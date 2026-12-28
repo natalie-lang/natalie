@@ -27,9 +27,14 @@ fn entries(list: Gc<ArrayObject>) -> impl DoubleEndedIterator<Item = ModuleRef> 
 
 // A refine body appends its live sibling list to the surrounding
 // activations. Ordinary using calls append individual refinement modules.
-fn active_entries(list: Gc<ArrayObject>) -> impl DoubleEndedIterator<Item = ModuleRef> {
-    (0..list.len()).filter_map(move |index| list.get(index)).flat_map(|value| {
-        ModuleRef::from_value(value).into_iter().chain(Gc::<ArrayObject>::from_value(value).into_iter().flat_map(entries))
+fn find_active<T>(list: Gc<ArrayObject>, mut visit: impl FnMut(ModuleRef) -> Option<T>) -> Option<T> {
+    (0..list.len()).rev().find_map(|index| {
+        let value = list.get(index)?;
+        if let Some(module) = ModuleRef::from_value(value) {
+            visit(module)
+        } else {
+            entries(Gc::<ArrayObject>::from_value(value)?).rev().find_map(&mut visit)
+        }
     })
 }
 
@@ -120,7 +125,7 @@ pub(crate) fn with_providers(
         for owner in ancestor_owners(ModuleRef::expect(provider)).into_iter().rev() {
             if let Some(list) = owner.definitions(&lock) {
                 for refinement in entries(list) {
-                    if !active_entries(active).any(|item| item == refinement) {
+                    if find_active(active, |item| (item == refinement).then_some(())).is_none() {
                         active.push(refinement.value());
                     }
                 }
@@ -145,7 +150,7 @@ crate::rust_method::rust_method!(nat_rust_module_refinements, |_, receiver, _, _
 fn used(env: EnvRef, owners: bool) -> RubyResult<Value> {
     let (list, result) = Gc::<ArrayObject>::create(0)?;
     if let Some(active) = refinements(caller_or_self(env)) {
-        for refinement in active_entries(active).rev() {
+        find_active(active, |refinement| {
             if owners {
                 if let Some(owner) = refinement.refinement_owner() {
                     if !entries(list).any(|item| item == owner) {
@@ -155,7 +160,8 @@ fn used(env: EnvRef, owners: bool) -> RubyResult<Value> {
             } else {
                 list.push(refinement.value());
             }
-        }
+            None::<()>
+        });
     }
     Ok(result)
 }
@@ -180,12 +186,19 @@ fn lookup_active(active: Gc<ArrayObject>, scope: *mut c_void, name: crate::symbo
     let mut node = Some(ModuleRef::expect_ptr(scope));
     while let Some(current) = node {
         let owner = current.constant_owner();
-        for refinement in active_entries(active).rev() {
-            if refinement.refined_target() == Some(owner) {
-                if let Some(entry) = refinement.method_entry(&lock, name) {
-                    return Some(entry);
-                }
-            }
+        if let Some(entry) =
+            find_active(
+                active,
+                |refinement| {
+                    if refinement.refined_target() == Some(owner) {
+                        refinement.method_entry(&lock, name)
+                    } else {
+                        None
+                    }
+                },
+            )
+        {
+            return Some(entry);
         }
         if !current.is_origin_hollow() {
             if let Some(entry) = current.method_entry(&lock, name) {
