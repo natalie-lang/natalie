@@ -67,26 +67,22 @@ describe 'Socket.tcp' do
 
   ruby_version_is "4.0" do
     it 'connects to the server when passed open_timeout argument' do
-      NATFIXME 'connects to the server when passed open_timeout argument', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-        @client = Socket.tcp(@host, @port, open_timeout: 60)
-        @client.write('open_timeout')
-        connection, _ = @server.accept
-        begin
-          connection.recv(12).should == 'open_timeout'
-        ensure
-          connection.close
-        end
+      @client = Socket.tcp(@host, @port, open_timeout: 60)
+      @client.write('open_timeout')
+      connection, _ = @server.accept
+      begin
+        connection.recv(12).should == 'open_timeout'
+      ensure
+        connection.close
       end
     end
 
     it 'raises Errno::ETIMEDOUT with :open_timeout when no server is listening on the given address' do
-      NATFIXME 'raises Errno::ETIMEDOUT with :open_timeout when no server is listening on the given addres', exception: SpecFailedException, message: 'but got: TypeError' do
-        -> {
-          Socket.tcp("192.0.2.1", 80, open_timeout: 0)
-        }.should.raise(Errno::ETIMEDOUT)
-      rescue Errno::ENETUNREACH
-        skip "all network interfaces down"
-      end
+      -> {
+        Socket.tcp("192.0.2.1", 80, open_timeout: 0)
+      }.should.raise(Errno::ETIMEDOUT)
+    rescue Errno::ENETUNREACH
+      skip "all network interfaces down"
     end
   end
 end
@@ -115,18 +111,16 @@ platform_is_not :windows do
 
         ruby_version_is "3.4" do
           it 'connects over IPv4 when only the IPv4 address is listening' do
-            NATFIXME 'connects over IPv4 when only the IPv4 address is listening', exception: TypeError, message: 'no implicit conversion of Hash into String' do
-              @client = Socket.tcp('localhost', @port, connect_timeout: 10)
+            @client = Socket.tcp('localhost', @port, connect_timeout: 10)
 
-              @client.remote_address.ip_address.should == '127.0.0.1'
-              @client.write('hello').should == 5
+            @client.remote_address.ip_address.should == '127.0.0.1'
+            @client.write('hello').should == 5
 
-              connection = @server.accept
-              begin
-                connection.read(5).should == 'hello'
-              ensure
-                connection.close
-              end
+            connection = @server.accept
+            begin
+              connection.read(5).should == 'hello'
+            ensure
+              connection.close
             end
           end
         end

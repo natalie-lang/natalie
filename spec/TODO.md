@@ -3930,7 +3930,7 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] library/socket/socket/sysaccept_spec.rb
 - [ ] library/socket/socket/tcp_server_loop_spec.rb
 - [ ] library/socket/socket/tcp_server_sockets_spec.rb
-- [-] library/socket/socket/tcp_spec.rb
+- [x] library/socket/socket/tcp_spec.rb
 - [ ] library/socket/socket/udp_server_loop_on_spec.rb
 - [ ] library/socket/socket/udp_server_loop_spec.rb
 - [ ] library/socket/socket/udp_server_recv_spec.rb
