@@ -747,6 +747,7 @@ class ForwardingParent
   end
 
   alias deferred_super forward
+  alias implicit forward
 end
 
 class ForwardingChild < ForwardingParent
@@ -762,12 +763,34 @@ class ForwardingChild < ForwardingParent
     -> { receiver.forward(leading, ...) }
   end
 
+  def implicit(first, ...)
+    first = :changed
+    super
+  end
+
   def deferred_super(...)
     -> { super(...) }
   end
 end
 
+class ForwardingProxy
+  def method_missing(name, ...)
+    [1, 2, 3].send(name, ...)
+  end
+end
+
 describe 'forwarding with leading arguments' do
+  it 'forwards arguments and a block through method_missing and send' do
+    proxy = ForwardingProxy.new
+    proxy.take(2).should == [1, 2]
+    proxy.fetch(5) { |i| i * 2 }.should == 10
+  end
+
+  it 'passes reassigned parameters and the remaining arguments through bare super' do
+    ForwardingChild.new.implicit(:first, :last, flag: true) { :block }.should ==
+      [%i[changed last], { flag: true }, :block]
+  end
+
   it 'prepends explicit and splatted arguments to the remaining super arguments' do
     ForwardingChild.new.forward(:first, :last, flag: true) { :block }.should ==
       [%i[first extra last], { flag: true }, :block]
