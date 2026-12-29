@@ -532,18 +532,29 @@ module Natalie
         instructions
       end
 
-      def transform_call_args(args, instructions:)
-        if @capture_forwarding && args.last&.type == :forwarding_arguments_node
-          location = args.last.location
-          positional = Prism::LocalVariableReadNode.new(nil, nil, location, 0, :'forward:args', 0)
-          keywords = Prism::LocalVariableReadNode.new(nil, nil, location, 0, :'forward:keywords', 0)
-          splat = Prism::SplatNode.new(nil, nil, location, 0, nil, positional)
-          keyword_splat = Prism::AssocSplatNode.new(nil, nil, location, 0, keywords, nil)
-          keyword_hash = Prism::KeywordHashNode.new(nil, nil, location, 0, [keyword_splat])
-          args = [*args[0...-1], splat, keyword_hash]
-        end
-        forward_args = args.last&.type == :forwarding_arguments_node
+      NO_CALL_ARGS = { argc: 0, args_array_on_stack: false, has_keyword_hash: false, forward_args: false }.freeze
+
+      def transform_call_args(arguments, forward_args:, instructions:)
+        return NO_CALL_ARGS unless arguments
+
+        args = arguments.arguments
         args = args[0...-1] if forward_args
+        emit_call_args(args, forward_args:, instructions:)
+      end
+
+      def emit_call_args(args, forward_args:, instructions:)
+        if forward_args && @capture_forwarding
+          # Append *forward:args and **forward:keywords from the enclosing method.
+          instructions << transform_array_elements_with_splat(args)
+          instructions << VariableGetInstruction.new(:'forward:args')
+          instructions << ArrayConcatInstruction.new
+          instructions << CreateHashInstruction.new(count: 0)
+          instructions << VariableGetInstruction.new(:'forward:keywords')
+          instructions << HashMergeInstruction.new
+          instructions << ArrayPushInstruction.new
+          return { argc: nil, args_array_on_stack: true, has_keyword_hash: true, forward_args: false }
+        end
+
         args_array = forward_args ? args.any? : args.any? { |arg| arg.type == :splat_node }
         if args_array
           instructions << transform_array_elements_with_splat(args)
@@ -575,7 +586,7 @@ module Natalie
       def transform_call_node_without_parameters(node, used:, with_block:, module_eval_string:)
         receiver = node.receiver
         message = node.name
-        args = node.arguments&.arguments || []
+        forward_args = node.arguments&.contains_forwarding? || false
 
         if receiver.nil? && (transform = NATIVE_MACROS[message])
           return send(transform, node, used:)
@@ -603,7 +614,7 @@ module Natalie
         end
 
         # foo(...) block handling
-        if args.last&.type == :forwarding_arguments_node && !with_block
+        if forward_args && !with_block
           instructions << forwarding_block
           with_block = true
         end
@@ -641,7 +652,7 @@ module Natalie
           instructions << ElseInstruction.new(:if)
         end
 
-        call_args = transform_call_args(args, instructions:)
+        call_args = transform_call_args(node.arguments, forward_args:, instructions:)
 
         if late_block
           count =
@@ -650,7 +661,7 @@ module Natalie
             elsif call_args[:forward_args]
               1 # receiver
             else
-              args.size + 1 # receiver and arguments
+              call_args.fetch(:argc) + 1 # receiver and arguments
             end
           instructions << SnapshotInstruction.new(count)
           instructions << transform_expression(node.block, used: true)
@@ -1674,8 +1685,7 @@ module Natalie
         end
 
         instructions << PushSelfInstruction.new
-        if (args = zsuper_arguments(node.location))
-          call_args = transform_call_args(args, instructions:)
+        if (call_args = transform_zsuper_arguments(node.location, instructions:))
           instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
           instructions << SuperInstruction.new(
             args_array_on_stack: call_args.fetch(:args_array_on_stack),
@@ -1705,13 +1715,12 @@ module Natalie
       end
 
       # A bare `super` passes the current values of the method's parameters.
-      # Returns the arguments that do that, or nil to forward the original
-      # arguments (outside a method, in a define_method body, or for
-      # destructured parameters).
-      def zsuper_arguments(location)
+      # Return nil to forward the original arguments (outside a method,
+      # in a define_method body, or for destructured parameters).
+      def transform_zsuper_arguments(location, instructions:)
         parameters = @def_parameters_stack&.last
         return nil if parameters.nil? || parameters == :forward
-        return [] if parameters == :none
+        return NO_CALL_ARGS if parameters == :none
 
         read = ->(name) { Prism::LocalVariableReadNode.new(nil, nil, location, 0, name, 0) }
         args = []
@@ -1734,15 +1743,13 @@ module Natalie
             key = Prism::SymbolNode.new(nil, nil, location, 0, nil, nil, nil, param.name.to_s)
             Prism::AssocNode.new(nil, nil, location, 0, key, read.(param.name), nil)
           end
-        case parameters.keyword_rest
-        when Prism::KeywordRestParameterNode
+        if parameters.keyword_rest.is_a?(Prism::KeywordRestParameterNode)
           name = parameters.keyword_rest.name
           keywords << Prism::AssocSplatNode.new(nil, nil, location, 0, name && read.(name), nil)
-        when Prism::ForwardingParameterNode
-          args << Prism::ForwardingArgumentsNode.new(nil, nil, location, 0)
         end
         args << Prism::KeywordHashNode.new(nil, nil, location, 0, keywords) if keywords.any?
-        args
+        forward_args = parameters.keyword_rest.is_a?(Prism::ForwardingParameterNode)
+        emit_call_args(args, forward_args:, instructions:)
       end
 
       def transform_global_variable_and_write_node(node, used:)
@@ -2986,14 +2993,14 @@ module Natalie
           instructions << transform_expression(node.block, used: true)
         end
 
-        args = node.arguments&.arguments || []
-        if @capture_forwarding && args.last&.type == :forwarding_arguments_node && !with_block
+        forward_args = node.arguments&.contains_forwarding? || false
+        if @capture_forwarding && forward_args && !with_block
           instructions << forwarding_block
           with_block = true
         end
         instructions << PushSelfInstruction.new
 
-        call_args = transform_call_args(args, instructions:)
+        call_args = transform_call_args(node.arguments, forward_args:, instructions:)
         instructions << PushArgcInstruction.new(call_args[:argc]) if call_args[:argc]
         instructions << SuperInstruction.new(
           args_array_on_stack: call_args.fetch(:args_array_on_stack),
