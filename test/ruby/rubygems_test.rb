@@ -185,9 +185,12 @@ class RubyGemsTest < Minitest::Test
     Dir.mktmpdir do |dir|
       home, source, destination = %w[gems source destination].map { |name| File.join(dir, name) }
       FileUtils.mkdir_p([source, destination])
+      install_gem(home, 'implicit_dependency', '1.0', 'ImplicitDependency = :ready')
       install_gem(home, 'natalie_build_dependency', '1.0', 'BuildDependency = :ready')
       File.write(File.join(source, 'extconf.rb'), <<~'RUBY')
         require 'mkmf'
+        require 'implicit_dependency'
+        abort 'implicit dependency did not load' unless ImplicitDependency == :ready
         requirement = '~> 1.0'
         gem 'natalie_build_dependency', requirement
         require 'natalie_build_dependency'
@@ -354,6 +357,18 @@ class RubyGemsTest < Minitest::Test
       assert status.success?, stderr
       assert_match(/INFO -- : standalone logger$/, stdout)
       assert_empty stderr
+    end
+  end
+
+  def test_bundler_reads_local_yaml_settings
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, 'Gemfile'), '')
+      Dir.mkdir(File.join(dir, '.bundle'))
+      File.write(File.join(dir, '.bundle/config'), %Q(---\nBUNDLE_JOBS: "7"\n))
+      env = { 'BUNDLE_GEMFILE' => nil, 'BUNDLE_APP_CONFIG' => nil, 'BUNDLE_IGNORE_CONFIG' => nil }
+      stdout, stderr, status = Open3.capture3(env, File.join(ROOT, 'bin/bundle'), 'config', 'get', 'jobs', chdir: dir)
+      assert status.success?, stderr
+      assert_includes stdout, '7'
     end
   end
 

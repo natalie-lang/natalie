@@ -239,6 +239,17 @@ static VALUE seven_args(VALUE self, VALUE one, VALUE two, VALUE three, VALUE fou
     return rb_ary_new_from_values(7, values);
 }
 
+static VALUE native_property_defined(VALUE self, VALUE object) {
+    (void)self;
+    return rb_ivar_defined(object, rb_intern("native_property"));
+}
+
+static VALUE apply_arguments(VALUE self, VALUE callable, VALUE args) {
+    (void)self;
+    rb_ary_delete(args, Qnil);
+    return rb_str_plus(rb_str_new_cstr("result: "), rb_apply(callable, rb_intern("call"), args));
+}
+
 static VALUE native_property(VALUE self, VALUE object) {
     (void)self;
     return rb_ivar_get(object, rb_intern("native_property"));
@@ -275,6 +286,8 @@ void Init_bridge(void) {
     rb_define_singleton_method(owner, "array_stack", (void *)array_stack, 3);
     rb_define_singleton_method(owner, "pack_integer", (void *)pack_integer, 2);
     rb_define_singleton_method(owner, "seven_args", (void *)seven_args, 7);
+    rb_define_singleton_method(owner, "native_property_defined", (void *)native_property_defined, 1);
+    rb_define_singleton_method(owner, "apply_arguments", (void *)apply_arguments, 2);
     rb_define_singleton_method(owner, "native_property", (void *)native_property, 1);
     rb_define_singleton_method(owner, "set_native_property", (void *)set_native_property, 2);
     rb_require("./bridge_state");

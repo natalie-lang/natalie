@@ -210,6 +210,19 @@ describe 'C extension calls' do
     -> { CExtensionFixture.seven_args(*values.take(6)) }.should raise_error(ArgumentError)
   end
 
+  it 'distinguishes an unset native property from one set to nil' do
+    object = Object.new
+    CExtensionFixture.native_property_defined(object).should == false
+    CExtensionFixture.set_native_property(object, nil)
+    CExtensionFixture.native_property_defined(object).should == true
+  end
+
+  it 'applies the remaining arguments after deleting nil entries' do
+    args = [nil, 2, nil, 3]
+    CExtensionFixture.apply_arguments(->(a, b) { (a + b).to_s }, args).should == 'result: 5'
+    args.should == [2, 3]
+  end
+
   it 'keeps native instance variables alive and out of Ruby reflection' do
     object = Object.new
     object.instance_variable_set(:@visible, 1)

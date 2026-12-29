@@ -118,3 +118,34 @@
            File.open(gemfile, "wb") do |destination|
              IO.copy_stream(template, destination)
            end
+--- a/lib/bundler/settings.rb
++++ b/lib/bundler/settings.rb
+@@ -839,7 +839,7 @@
+
+     def serializer_class
+       # See lib/rubygems/yaml_serializer/core.rb.
+-      require_relative "../rubygems/yaml_serializer/core"
++      require "rubygems/yaml_serializer/core"
+       Gem::YAMLSerializer
+     end
+
+--- a/lib/bundler/plugin/index.rb
++++ b/lib/bundler/plugin/index.rb
+@@ -171,7 +171,7 @@
+
+           data = index_f.read
+
+-          require_relative "../../rubygems/yaml_serializer/core"
++          require "rubygems/yaml_serializer/core"
+           loaded = Gem::YAMLSerializer.load(data) || {}
+           # Empty sections load as nil from index files written by older
+           # Bundler versions, which dumped empty hashes as a bare key, and as
+@@ -207,7 +207,7 @@
+           "sources" => @sources,
+         }
+
+-        require_relative "../../rubygems/yaml_serializer/core"
++        require "rubygems/yaml_serializer/core"
+         SharedHelpers.filesystem_access(index_file.dirname, :create) do |dir|
+           FileUtils.mkdir_p(dir)
+         end

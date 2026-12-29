@@ -39,20 +39,22 @@ module Gem
   end
 
   def self.activate_natalie_spec(name)
+    return false if loaded_specs.key?(name)
+
+    entries = yield
+    # Loading a gemspec can activate another gem. Resolve it before taking
+    # the non-reentrant activation lock when the live index matches.
+    if natalie_gemspec_loader &&
+         entries.all? { |path, spec|
+           stubs = Specification.stubs_for(spec.name)
+           stubs.size == 1 && stubs.first.loaded_from == path
+         }
+      spec = Specification.find_by_name(name)
+      return LOADED_SPECS_MUTEX.synchronize { spec.activate }
+    end
+
     LOADED_SPECS_MUTEX.synchronize do
       return false if loaded_specs.key?(name)
-
-      entries = yield
-      # A gem launcher already has a live RubyGems index. When it agrees
-      # with the compiler, activate normally without materializing every
-      # unrelated gemspec via SpecificationRecord#all.
-      if natalie_gemspec_loader &&
-           entries.all? { |path, spec|
-             stubs = Specification.stubs_for(spec.name)
-             stubs.size == 1 && stubs.first.loaded_from == path
-           }
-        return Specification.find_by_name(name).activate
-      end
 
       known =
         Specification.specification_record.all.reject do |candidate|

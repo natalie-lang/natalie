@@ -74,6 +74,17 @@ module MakeMakefile
     [includes.join(File::PATH_SEPARATOR), libraries.join(File::PATH_SEPARATOR)]
   end
 
+  def config_string(key, config = CONFIG)
+    value = config[key]
+    value && !value.empty? && block_given? ? yield(value) : value
+  end
+  module_function :config_string
+
+  def xpopen(command, *mode, &block)
+    command = command.shelljoin if command.is_a?(Array)
+    IO.popen(command, *mode, &block)
+  end
+
   def pkg_config(package, option = nil)
     tool = ENV.fetch('PKG_CONFIG', 'pkg-config')
     query = ->(flag) do
