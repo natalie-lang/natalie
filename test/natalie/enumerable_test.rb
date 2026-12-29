@@ -1,6 +1,13 @@
 require_relative '../spec_helper'
 
 describe 'Enumerable' do
+  describe '#sum' do
+    it 'packs multiple yielded values into one entry' do
+      [4, 7].each_with_index.sum { |value, index| value * index }.should == 7
+      [4, 7].each_with_index.sum(&:last).should == 1
+    end
+  end
+
   describe '#map' do
     it 'returns a new array, yielding each item to the block' do
       class Things

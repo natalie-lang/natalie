@@ -902,7 +902,7 @@ module Enumerable
       last = exclude_end? ? self.last - 1 : self.last
       return (first + last) * (last - first + 1) / 2
     end
-    each do |item|
+    each_entry do |item|
       if block_given
         init += yield item
       else
