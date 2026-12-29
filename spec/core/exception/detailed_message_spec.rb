@@ -7,13 +7,11 @@ describe "Exception#detailed_message" do
   end
 
   it "is called by #full_message to allow message customization" do
-    NATFIXME 'is called by #full_message to allow message customization', exception: NoMethodError, message: 'undefined method \'full_message\'' do
-      exception = Exception.new("new error")
-      def exception.detailed_message(**)
-        "<prefix>#{message}<suffix>"
-      end
-      exception.full_message(highlight: false).should.include? "<prefix>new error<suffix>"
+    exception = Exception.new("new error")
+    def exception.detailed_message(**)
+      "<prefix>#{message}<suffix>"
     end
+    exception.full_message(highlight: false).should.include? "<prefix>new error<suffix>"
   end
 
   it "returns just a message if exception class is anonymous" do
@@ -47,10 +45,8 @@ describe "Exception#detailed_message" do
   end
 
   it "raises an ArgumentError if exception: is not true or false" do
-    NATFIXME 'raises an ArgumentError if exception: is not true or false', exception: SpecFailedException do
-      -> { StandardError.new("").detailed_message(highlight: 0) }.should.raise ArgumentError, /expected true or false/
-      -> { StandardError.new("").detailed_message(highlight: 'false') }.should.raise ArgumentError, /expected true or false/
-    end
+    -> { StandardError.new("").detailed_message(highlight: 0) }.should.raise ArgumentError, /expected true or false/
+    -> { StandardError.new("").detailed_message(highlight: 'false') }.should.raise ArgumentError, /expected true or false/
   end
 
   it "allows and ignores other keyword arguments" do

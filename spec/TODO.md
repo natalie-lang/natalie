@@ -654,14 +654,14 @@ one example and checking for expected failures in its dependencies, mark it
 - [x] core/exception/backtrace_spec.rb
 - [x] core/exception/case_compare_spec.rb
 - [x] core/exception/cause_spec.rb
-- [-] core/exception/detailed_message_spec.rb
+- [x] core/exception/detailed_message_spec.rb
 - [x] core/exception/dup_spec.rb
 - [x] core/exception/equal_value_spec.rb
 - [x] core/exception/errno_spec.rb
 - [x] core/exception/exception_spec.rb
 - [-] core/exception/exit_value_spec.rb
 - [-] core/exception/frozen_error_spec.rb
-- [ ] core/exception/full_message_spec.rb
+- [x] core/exception/full_message_spec.rb
 - [-] core/exception/hierarchy_spec.rb
 - [x] core/exception/inspect_spec.rb
 - [ ] core/exception/interrupt_spec.rb

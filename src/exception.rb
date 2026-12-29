@@ -1,3 +1,47 @@
+class Exception
+  def self.to_tty?
+    $stderr.tty?
+  end
+
+  def full_message(**options)
+    highlight = options[:highlight]
+    highlight = Exception.to_tty? if highlight.nil?
+    unless highlight.equal?(true) || highlight.equal?(false)
+      raise ArgumentError, "expected true or false as highlight: #{highlight.inspect}"
+    end
+    options[:highlight] = highlight
+    order = options[:order]
+    raise ArgumentError, 'expected :top or :bottom as order' unless order.nil? || order == :top || order == :bottom
+
+    bottom = order == :bottom
+    messages = []
+    seen = {}.compare_by_identity
+    error = self
+    while error && !seen[error]
+      seen[error] = true
+      frames = error.backtrace || []
+      location = frames.first || caller(1, 1).first
+      detail = error.respond_to?(:detailed_message) && String.try_convert(error.detailed_message(**options))
+      detail ||= highlight ? "\e[1;4m#{error.class}\e[m" : error.class.to_s
+      line = "#{location}: #{detail}"
+      line << "\n" unless line.end_with?("\n")
+      trace = frames.drop(1)
+      if bottom
+        width = trace.size.to_s.size
+        lines = trace.each_with_index.map { |frame, index| "\t#{(index + 1).to_s.rjust(width)}: from #{frame}\n" }
+        messages << lines.reverse.join + line
+      else
+        messages << line + trace.map { |frame| "\tfrom #{frame}\n" }.join
+      end
+      error = error.cause
+    end
+    return messages.join unless bottom
+
+    title = highlight ? "\e[1mTraceback\e[m" : 'Traceback'
+    "#{title} (most recent call last):\n" + messages.reverse.join
+  end
+end
+
 class NoMemoryError < Exception
 end
 
