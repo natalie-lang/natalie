@@ -164,7 +164,7 @@ module InstallNatalie
   end
 
   def clean_gem_link_flags(directory)
-    build_path_flags = %w[build/stdlib build/bundled-gems].map { |path| "-L#{File.realpath(path)}/" }
+    # Installed extensions use the libraries bundled in build/native.
     Dir
       .glob(File.join(directory, 'build/{stdlib/lib,bundled-gems/extensions}/**/*.natext'))
       .each do |manifest|
@@ -174,8 +174,7 @@ module InstallNatalie
             .filter_map do |line|
               next line unless line.start_with?('link ')
 
-              flags =
-                Shellwords.split(line.delete_prefix('link ')).reject { |flag| flag.start_with?(*build_path_flags) }
+              flags = Shellwords.split(line.delete_prefix('link ')).reject { |flag| flag.start_with?('-L') }
               "link #{flags.shelljoin}\n" unless flags.empty?
             end
         File.write(manifest, lines.join)
