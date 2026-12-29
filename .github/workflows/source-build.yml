@@ -5,16 +5,55 @@ on:
     branches:
       - master
   pull_request:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      publish_from_branch:
+        description: Publish the rolling nightly from a branch other than master
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'nightly' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      date: ${{ steps.metadata.outputs.date }}
+      nightly: ${{ steps.metadata.outputs.nightly }}
+      skip: ${{ steps.metadata.outputs.skip }}
+    steps:
+      - id: metadata
+        env:
+          ALLOW_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_from_branch }}
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+          echo "nightly=$NIGHTLY" >> "$GITHUB_OUTPUT"
+          if [[ $NIGHTLY == true ]]; then
+            if [[ $GITHUB_REF != refs/heads/master && $ALLOW_BRANCH != true ]]; then
+              echo "Select master or explicitly allow publishing from this branch."
+              exit 1
+            fi
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/nightly" --jq '.[] | select(.ref == "refs/tags/nightly") | .object.sha')
+            if [[ $sha == "$GITHUB_SHA" && $GITHUB_EVENT_NAME == schedule ]]; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
   build:
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    env:
+      NAT_BUILD_DATE: ${{ needs.prepare.outputs.date }}
+      NAT_NIGHTLY: ${{ needs.prepare.outputs.nightly }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,17 +82,24 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+      - name: Name the archive
+        run: |
+          platform=$(ruby -e 'puts RUBY_PLATFORM.sub(/-darwin.*/, "-darwin").sub(/-linux-gnu$/, "-linux")')
+          name=natalie-$platform
+          if [[ $NAT_NIGHTLY == true ]]; then name=natalie-nightly-$platform; fi
+          echo "PLATFORM=$platform" >> "$GITHUB_ENV"
+          echo "ARCHIVE=$name" >> "$GITHUB_ENV"
       - name: Build and install from source
         run: |
           rake install PREFIX="$RUNNER_TEMP/Natalie Test" BINDIR="$RUNNER_TEMP/bin"
           test "$(readlink "$RUNNER_TEMP/bin/natalie")" = "$RUNNER_TEMP/Natalie Test/bin/natalie"
           test "$(readlink "$RUNNER_TEMP/bin/natalie-gem")" = "$RUNNER_TEMP/Natalie Test/bin/natalie-gem"
-          rake package OUTPUT="$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz"
+          rake package OUTPUT="$RUNNER_TEMP/${{ env.ARCHIVE }}.tar.gz"
           mv build "$RUNNER_TEMP/source-build"
       - name: Run the compiler and gem installer from the release tarball
         run: |
           mkdir -p "$RUNNER_TEMP/Extracted Release" "$RUNNER_TEMP/release-bin" "$RUNNER_TEMP/app/lib" "$RUNNER_TEMP/app/ext/probe"
-          tar -xzf "$RUNNER_TEMP/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz" -C "$RUNNER_TEMP/Extracted Release"
+          tar -xzf "$RUNNER_TEMP/${{ env.ARCHIVE }}.tar.gz" -C "$RUNNER_TEMP/Extracted Release"
           prefix="$RUNNER_TEMP/Extracted Release/natalie"
           test -L "$prefix/bin/natalie"
           test -L "$prefix/bin/natalie-gem"
@@ -66,6 +112,16 @@ jobs:
           export XDG_DATA_HOME="$RUNNER_TEMP/data"
           export PATH="$RUNNER_TEMP/release-bin:$PATH"
           cd "$RUNNER_TEMP/app"
+          version=$(natalie --version)
+          echo "$version"
+          number=${version#Natalie }
+          number=${number%% *}
+          if [[ $NAT_NIGHTLY == true ]]; then
+            [[ $number == *-nightly ]]
+          else
+            [[ $number != *-nightly ]]
+          fi
+          test "$version" = "Natalie $number ($NAT_BUILD_DATE revision ${GITHUB_SHA:0:9}) [$PLATFORM]"
           CC=/nonexistent "$RUNNER_TEMP/bin/natalie-gem" --version
           CC=/nonexistent natalie-gem --version
           CC=/nonexistent "$RUNNER_TEMP/bin/natalie-bundle" --version
@@ -166,6 +222,35 @@ jobs:
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: natalie-${{ runner.os }}-${{ runner.arch }}
-          path: ${{ runner.temp }}/natalie-${{ runner.os }}-${{ runner.arch }}.tar.gz
+          name: ${{ env.ARCHIVE }}
+          path: ${{ runner.temp }}/${{ env.ARCHIVE }}.tar.gz
           if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.nightly == 'true' && (github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && inputs.publish_from_branch))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: natalie-nightly-*
+          merge-multiple: true
+      - name: Publish rolling nightly
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD_DATE: ${{ needs.prepare.outputs.date }}
+        run: |
+          archives=(natalie-nightly-*.tar.gz)
+          test "${#archives[@]}" = 2
+          title="Nightly Build ($BUILD_DATE)"
+          notes="Built on $BUILD_DATE UTC from $GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA"
+          if gh release view nightly >/dev/null; then
+            gh release upload nightly "${archives[@]}" --clobber
+            gh release edit nightly --title "$title" --notes "$notes" --prerelease --latest=false
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/nightly" -f sha="$GITHUB_SHA" -F force=true
+          else
+            gh release create nightly "${archives[@]}" --target "$GITHUB_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
+          fi

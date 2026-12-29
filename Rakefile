@@ -1118,6 +1118,13 @@ def build_stage(output, *compiler, embedded: false, env: {})
     .each { |path| fingerprint.update(path).update(Digest::SHA256.file(path).digest) }
   identity = File.expand_path('compiler_identity.rb', cache)
   config = "NATALIE_COMPILER_FINGERPRINT = #{fingerprint.hexdigest.inspect}.freeze\n"
+  revision = `git rev-parse --short=9 HEAD 2>/dev/null`.strip
+  date = ENV.fetch('NAT_BUILD_DATE') { Time.now.utc.strftime('%Y-%m-%d') }
+  platform = RUBY_PLATFORM.sub(/-darwin.*/, '-darwin').sub(/-linux-gnu$/, '-linux')
+  suffix = ENV['NAT_NIGHTLY'] == 'true' ? '-nightly' : ''
+  details = revision.empty? ? date : "#{date} revision #{revision}"
+  build_info = "#{suffix} (#{details}) [#{platform}]"
+  config << "NATALIE_BUILD_INFO = #{build_info.inspect}.freeze\n"
   config << "ENV['CC'] ||= #{ENV.fetch('NAT_CONFIG_CC').inspect}\n" if ENV['NAT_CONFIG_CC']
   if embedded
     config << "NATALIE_EMBEDDED_LLVM = #{EmbeddedLLVM.config('--version').inspect}.freeze\n"

@@ -31,6 +31,7 @@ class Natalie::CLI
 
         opts.program_name = 'Natalie'
         opts.version = '0.1'
+        opts.version += NATALIE_BUILD_INFO if defined?(NATALIE_BUILD_INFO)
 
         opts.on(
           '-d [type]',
