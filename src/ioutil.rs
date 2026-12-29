@@ -4,6 +4,7 @@ use crate::array_object::ArrayObject;
 use crate::object::Gc;
 #[cfg(target_os = "macos")]
 mod open_flags {
+    pub(crate) const EXCLUSIVE: i32 = 0x800;
     pub(crate) const CREATE: i32 = 0x200;
     pub(crate) const TRUNCATE: i32 = 0x400;
     pub(crate) const APPEND: i32 = 0x8;
@@ -11,6 +12,7 @@ mod open_flags {
 
 #[cfg(not(target_os = "macos"))]
 mod open_flags {
+    pub(crate) const EXCLUSIVE: i32 = 0x80;
     pub(crate) const CREATE: i32 = 0x40;
     pub(crate) const TRUNCATE: i32 = 0x200;
     pub(crate) const APPEND: i32 = 0x400;
@@ -75,19 +77,20 @@ fn parse(bytes: &[u8], length: usize, mode: &mut AccessMode) -> bool {
             mode.internal_length = finish.wrapping_sub(internal);
         }
     }
-    if end < 1 || end > 3 {
+    if end < 1 || end > 4 {
         return false;
     }
     let main = byte(bytes, 0);
-    let second = if end > 1 { byte(bytes, 1) } else { 0 };
-    let third = if end > 2 { byte(bytes, 2) } else { 0 };
-    // "rb+" means the same as "r+b".
-    let (access, format) = if second == b'b' || second == b't' { (third, second) } else { (second, third) };
-    match format {
-        0 => {}
-        b'b' => mode.read_mode = ReadMode::Binary,
-        b't' => mode.read_mode = ReadMode::Text,
-        _ => return false,
+    let mut access = 0;
+    let mut exclusive = false;
+    for index in 1..end {
+        match byte(bytes, index) {
+            b'+' if access == 0 => access = b'+',
+            b'b' if matches!(mode.read_mode, ReadMode::None) => mode.read_mode = ReadMode::Binary,
+            b't' if matches!(mode.read_mode, ReadMode::None) => mode.read_mode = ReadMode::Text,
+            b'x' if main == b'w' && !exclusive => exclusive = true,
+            _ => return false,
+        }
     }
     mode.flags = match (main, access) {
         (b'r', 0) => READ_ONLY,
@@ -98,6 +101,9 @@ fn parse(bytes: &[u8], length: usize, mode: &mut AccessMode) -> bool {
         (b'a', b'+') => READ_WRITE | open_flags::CREATE | open_flags::APPEND,
         _ => return false,
     };
+    if exclusive {
+        mode.flags |= open_flags::EXCLUSIVE;
+    }
     true
 }
 

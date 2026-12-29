@@ -170,6 +170,14 @@ end
 describe 'Socket' do
   before { @socket = Socket.new(Socket::AF_INET, Socket::SOCK_STREAM) }
 
+  it 'starts in sync mode so TLS wrappers flush writes immediately' do
+    @socket.sync.should == true
+    @socket.sync = false
+    @socket.sync.should == false
+  ensure
+    @socket.close
+  end
+
   it 'connects to a TCP port and can read/write' do
     @socket.connect(Socket.pack_sockaddr_in(80, '71m.us'))
     @socket.write("GET / HTTP/1.0\r\nHost: 71m.us\r\n\r\n")

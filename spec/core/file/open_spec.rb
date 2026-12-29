@@ -694,17 +694,13 @@ describe "File.open" do
     end
 
     it "does nothing if the file doesn't exist" do
-      NATFIXME 'does nothing if the file doesn\'t exist', exception: ArgumentError, message: 'invalid access mode wx' do
-        File.open(@xfile, "wx") { |f| f.write("content") }
-        File.read(@xfile).should == "content"
-      end
+      File.open(@xfile, "wx") { |f| f.write("content") }
+      File.read(@xfile).should == "content"
     end
 
     it "throws a Errno::EEXIST error if the file exists" do
-      NATFIXME 'throws a Errno::EEXIST error if the file exists', exception: SpecFailedException, message: 'but got: ArgumentError' do
-        touch @xfile
-        -> { File.open(@xfile, "wx") }.should.raise(Errno::EEXIST)
-      end
+      touch @xfile
+      -> { File.open(@xfile, "wx") }.should.raise(Errno::EEXIST)
     end
 
     it "can't be used with 'r' and 'a' flags" do

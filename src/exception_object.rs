@@ -471,7 +471,8 @@ fn exception_detailed_message(env: crate::env::EnvRef, exception: Value, highlig
     let message = send_without_arguments(env, exception, c"message")?;
     let message = expect_string(env, message)?;
     let (name, info) = class_name(exception)?;
-    if scan_string(message).0 == 0 {
+    let bytes = crate::string_object::string_to_vec(message.to_bits() as *mut c_void);
+    if bytes.is_empty() {
         let text = if info.runtime_error { format_start(c"unhandled exception")? } else { name };
         if !highlight {
             return Ok(text);
@@ -485,8 +486,22 @@ fn exception_detailed_message(env: crate::env::EnvRef, exception: Value, highlig
     }
     let (open, close) = if highlight { (c"\x1b[1m", c"\x1b[m\x1b[1m)\x1b[m") } else { (c"", c")") };
     let output = format_start(open)?;
-    format_append(output, message, if highlight { c" (\x1b[1;4m" } else { c" (" })?;
+    let mut lines = bytes.splitn(2, |byte| *byte == b'\n');
+    let first = lines.next().unwrap_or_default();
+    let separator: &[u8] = if highlight { b" (\x1b[1;4m" } else { b" (" };
+    crate::append_parts(output, first, Value::NIL, separator)?;
     format_append(output, name, close)?;
+    if let Some(rest) = lines.next().filter(|rest| !rest.is_empty()) {
+        let string = output.to_bits() as *mut c_void;
+        for line in rest.split(|byte| *byte == b'\n') {
+            let bold = highlight && !line.is_empty();
+            crate::string_object::append_slice(string, if bold { b"\n\x1b[1m" } else { b"\n" })?;
+            crate::string_object::append_slice(string, line)?;
+            if bold {
+                crate::string_object::append_slice(string, b"\x1b[m")?;
+            }
+        }
+    }
     Ok(output)
 }
 
@@ -564,7 +579,11 @@ crate::rust_method::rust_method!(nat_rust_exception_detailed_message, |env, exce
     let highlight = match keywords.get(0) {
         Some(kwargs) if !kwargs.is_nil() => {
             let name = crate::value::intern_method_name(c"highlight")?;
-            crate::send_with_arguments(env, kwargs, c"[]", &[name])?.is_truthy()
+            let value = crate::send_with_arguments(env, kwargs, c"[]", &[name])?;
+            if !value.is_nil() && !value.is_boolean() {
+                return crate::errors::raise(env, c"ArgumentError", &[crate::errors::Part::Text(b"expected true or false as highlight")]);
+            }
+            value.is_truthy()
         }
         _ => false,
     };

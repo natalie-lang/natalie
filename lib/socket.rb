@@ -5,6 +5,12 @@ class SocketError < StandardError
 end
 
 class BasicSocket < IO
+  def initialize(...)
+    super
+    binmode
+    self.sync = true
+  end
+
   def close_read
     raise IOError, 'closed stream' if closed?
     return if @read_closed
@@ -166,8 +172,7 @@ class BasicSocket < IO
   class << self
     def for_fd(fd)
       socket = allocate
-      IO.instance_method(:initialize).bind_call(socket, fd)
-      socket.binmode
+      BasicSocket.instance_method(:initialize).bind_call(socket, fd)
       socket
     end
 
@@ -343,7 +348,6 @@ class TCPSocket < IPSocket
     end
 
     super(fd)
-    binmode
     self.close_on_exec = true
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
   end
@@ -368,8 +372,7 @@ class TCPServer < TCPSocket
     end
 
     fd = rust_call!('nat_rust_socket_open', family, Socket::SOCK_STREAM, Socket::IPPROTO_TCP)
-    IO.instance_method(:initialize).bind_call(self, fd, &block)
-    binmode
+    BasicSocket.instance_method(:initialize).bind_call(self, fd, &block)
     rust_call!('nat_rust_io_set_nonblock', true)
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
     setsockopt(:SOCKET, :REUSEADDR, true)
@@ -396,7 +399,6 @@ class UDPSocket < IPSocket
   def initialize(family = Socket::AF_INET)
     fd = rust_call!('nat_rust_socket_open', Socket.const_name_to_i(family), Socket::SOCK_DGRAM, 0)
     super(fd)
-    binmode
     rust_call!('nat_rust_io_set_nonblock', true)
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
   end
@@ -437,7 +439,6 @@ class UNIXSocket < BasicSocket
     raise ArgumentError, 'path name contains null byte' if !path.start_with?("\0") && path.include?("\0")
 
     super(rust_call!('nat_rust_socket_open', Socket::AF_UNIX, Socket::SOCK_STREAM, 0))
-    binmode
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
     result = rust_call!('nat_rust_socket_connect', fileno, Socket.pack_sockaddr_un(path), -1, false)
     raise IO::TimeoutError, 'Connect timed out!' if result == -1
@@ -481,8 +482,7 @@ class UNIXServer < UNIXSocket
     raise ArgumentError, 'path name contains null byte' if !path.start_with?("\0") && path.include?("\0")
 
     fd = rust_call!('nat_rust_socket_open', Socket::AF_UNIX, Socket::SOCK_STREAM, 0)
-    IO.instance_method(:initialize).bind_call(self, fd, path: path, &block)
-    binmode
+    BasicSocket.instance_method(:initialize).bind_call(self, fd, path: path, &block)
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
     rust_call!('nat_rust_socket_bind', fileno, Socket.pack_sockaddr_un(path))
     listen(1)
@@ -598,7 +598,6 @@ class Socket < BasicSocket
         Integer(protocol),
       )
     super(fd)
-    binmode
     @do_not_reverse_lookup = BasicSocket.do_not_reverse_lookup
   end
 
@@ -871,25 +870,47 @@ class Socket < BasicSocket
       getifaddrs.map(&:addr).compact.select(&:ip?)
     end
 
-    def tcp(host, port, local_host = nil, local_port = nil)
-      block_given = block_given?
-      Socket
-        .new(:INET, :STREAM)
-        .tap do |socket|
-          if local_host || local_port
-            local_sockaddr = Socket.pack_sockaddr_in(local_port || host, local_host || port)
-            socket.bind(local_sockaddr)
-          end
-          sockaddr = Socket.pack_sockaddr_in(port, host)
-          socket.connect(sockaddr)
-          if block_given
-            begin
-              yield socket
-            ensure
-              socket.close
+    def tcp(host, port, local_host = nil, local_port = nil, connect_timeout: nil, open_timeout: nil)
+      if open_timeout && connect_timeout
+        raise ArgumentError, 'Cannot specify open_timeout along with connect_timeout or resolv_timeout'
+      end
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + open_timeout if open_timeout
+      error = nil
+      Addrinfo
+        .getaddrinfo(host, port, nil, :STREAM)
+        .each do |address|
+          socket = nil
+          begin
+            socket = Socket.new(address.afamily, :STREAM)
+            if local_host || local_port
+              local = Addrinfo.getaddrinfo(local_host, local_port || 0, address.afamily, :STREAM, 0, Socket::AI_PASSIVE)
+              socket.bind(local.first)
             end
+            timeout = deadline ? deadline - Process.clock_gettime(Process::CLOCK_MONOTONIC) : connect_timeout
+            raise Errno::ETIMEDOUT if timeout && timeout <= 0
+
+            socket.connect(address.to_sockaddr, connect_timeout: timeout)
+          rescue IO::TimeoutError
+            socket.close
+            error = Errno::ETIMEDOUT.new
+            next
+          rescue SystemCallError, SocketError => e
+            socket&.close
+            error = e
+            next
+          rescue Exception
+            socket&.close
+            raise
+          end
+          return socket unless block_given?
+
+          begin
+            return yield socket
+          ensure
+            socket.close
           end
         end
+      raise error || SocketError.new('no addresses available')
     end
 
     def unix(path, &block)
