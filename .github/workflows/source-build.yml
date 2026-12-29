@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
+    inputs:
+      publish_from_branch:
+        description: Publish the rolling nightly from a branch other than master
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -26,13 +31,17 @@ jobs:
     steps:
       - id: metadata
         env:
+          ALLOW_BRANCH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_from_branch }}
           GH_TOKEN: ${{ github.token }}
           NIGHTLY: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           echo "date=$(date -u +%F)" >> "$GITHUB_OUTPUT"
           echo "nightly=$NIGHTLY" >> "$GITHUB_OUTPUT"
           if [[ $NIGHTLY == true ]]; then
-            [[ $GITHUB_REF == refs/heads/master ]] || { echo "Run nightlies from master"; exit 1; }
+            if [[ $GITHUB_REF != refs/heads/master && $ALLOW_BRANCH != true ]]; then
+              echo "Select master or explicitly allow publishing from this branch."
+              exit 1
+            fi
             sha=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/nightly" --jq '.[] | select(.ref == "refs/tags/nightly") | .object.sha')
             if [[ $sha == "$GITHUB_SHA" && $GITHUB_EVENT_NAME == schedule ]]; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
@@ -219,7 +228,7 @@ jobs:
 
   publish:
     needs: [prepare, build]
-    if: needs.prepare.outputs.nightly == 'true' && github.ref == 'refs/heads/master'
+    if: needs.prepare.outputs.nightly == 'true' && (github.ref == 'refs/heads/master' || (github.event_name == 'workflow_dispatch' && inputs.publish_from_branch))
     runs-on: ubuntu-latest
     permissions:
       contents: write
