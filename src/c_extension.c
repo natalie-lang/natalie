@@ -416,6 +416,10 @@ void rb_define_singleton_method(VALUE owner, const char *name, void *function, i
     nat_c_define_method(owner, name, function, arity, 2, 1);
 }
 
+VALUE rb_apply(VALUE receiver, ID name, VALUE args) {
+    return rb_funcallv(receiver, name, RARRAY_LENINT(args), RARRAY_CONST_PTR(args));
+}
+
 VALUE rb_funcallv(VALUE receiver, ID name, int argc, const VALUE *argv) {
     return rb_funcallv_kw(receiver, name, argc, argv, 0);
 }
@@ -910,6 +914,10 @@ extern uint32_t nat_cext_array_subseq(void *, VALUE, long, long, VALUE *);
 extern uint32_t nat_cext_array_pop(void *, VALUE, VALUE *);
 extern uint32_t nat_cext_array_join(void *, VALUE, VALUE, VALUE *);
 extern uint32_t nat_cext_array_delete_at(void *, VALUE, long, VALUE *);
+
+VALUE rb_ary_delete(VALUE array, VALUE item) {
+    return rb_funcall(array, rb_intern("delete"), 1, item);
+}
 
 VALUE rb_ary_delete_at(VALUE array, long index) {
     VALUE payload;
@@ -1705,6 +1713,10 @@ VALUE rb_str_append(VALUE string, VALUE suffix) {
     uint32_t status = nat_cext_string_append(nat_c_extension_env(), string, suffix, &result);
     return nat_c_extension_outcome(status, result);
 }
+VALUE rb_str_plus(VALUE string, VALUE suffix) {
+    return rb_funcall(string, rb_intern("+"), 1, suffix);
+}
+
 VALUE rb_str_concat(VALUE string, VALUE suffix) { return rb_str_append(string, suffix); }
 VALUE rb_str_substr(VALUE value, long start, long length) {
     return rb_funcall(value, rb_intern("[]"), 2, LONG2NUM(start), LONG2NUM(length));

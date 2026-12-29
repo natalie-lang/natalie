@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -95,6 +96,7 @@ VALUE rb_gv_get(const char *name);
 #define ruby_verbose rb_gv_get("$VERBOSE")
 VALUE rb_f_sprintf(int argc, const VALUE *argv);
 void rb_undef_method(VALUE owner, const char *name);
+VALUE rb_apply(VALUE receiver, ID name, VALUE args);
 VALUE rb_funcallv(VALUE receiver, ID name, int argc, const VALUE *argv);
 #define rb_funcall2 rb_funcallv
 #define rb_funcall3 rb_funcallv
@@ -297,6 +299,9 @@ int rb_integer_pack(VALUE value, void *words, size_t word_count, size_t word_siz
 #define MEMCMP(x, y, type, count) memcmp((x), (y), sizeof(type) * (count))
 
 VALUE nat_c_core_class(const char *name);
+typedef pid_t rb_pid_t;
+
+#define rb_cClass nat_c_core_class("Class")
 #define rb_cObject nat_c_core_class("Object")
 #define rb_cBasicObject nat_c_core_class("BasicObject")
 #define rb_cInteger nat_c_core_class("Integer")
@@ -383,6 +388,7 @@ VALUE rb_Integer(VALUE value);
 VALUE rb_String(VALUE value);
 VALUE rb_to_int(VALUE value);
 VALUE rb_to_symbol(VALUE value);
+VALUE rb_ivar_defined(VALUE value, ID name);
 VALUE rb_ivar_get(VALUE value, ID name);
 VALUE rb_obj_alloc(VALUE klass);
 VALUE rb_obj_dup(VALUE value);
@@ -429,6 +435,7 @@ VALUE nat_c_array_entry(VALUE value, long index);
 VALUE rb_ary_new_from_values(long length, const VALUE *values);
 VALUE rb_ary_dup(VALUE array);
 VALUE rb_ary_includes(VALUE array, VALUE value);
+VALUE rb_ary_delete(VALUE array, VALUE item);
 VALUE rb_ary_delete_at(VALUE array, long index);
 VALUE rb_ary_join(VALUE array, VALUE separator);
 #define rb_assoc_new(key, value) rb_ary_new3(2, (key), (value))
@@ -497,6 +504,7 @@ VALUE rb_str_intern(VALUE value);
 VALUE rb_sym2str(VALUE symbol);
 VALUE rb_string_value(volatile VALUE *value);
 VALUE rb_str_append(VALUE string, VALUE suffix);
+VALUE rb_str_plus(VALUE string, VALUE suffix);
 VALUE rb_str_concat(VALUE string, VALUE suffix);
 VALUE rb_str_cat(VALUE string, const char *bytes, long length);
 VALUE rb_str_cat2(VALUE string, const char *text);

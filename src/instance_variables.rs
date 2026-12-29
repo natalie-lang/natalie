@@ -51,6 +51,12 @@ pub(crate) fn access_named_ivar(env: crate::env::EnvRef, receiver: Value, name: 
     access_ivar(env, Some(object), name, Value::NIL, IvarOperation::Get)
 }
 
+#[no_mangle]
+pub(crate) extern "C" fn rb_ivar_defined(receiver: Value, name: Value) -> Value {
+    let object = nat_rust_ivar_receiver(receiver);
+    Value::from_bool(object.is_some_and(|object| snapshot(object, |slot| slot.get(name.to_bits() as *mut c_void).is_some())))
+}
+
 /// Native extensions can use symbols that cannot name a Ruby instance variable.
 pub(crate) fn access_native_ivar(env: crate::env::EnvRef, receiver: Value, name: *mut c_void, write: Option<Value>) -> RubyResult<Value> {
     let lock = crate::gc::GcLock::new();
