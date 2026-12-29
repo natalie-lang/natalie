@@ -92,6 +92,7 @@ module Natalie
           libraries = PkgConfig.libraries(@compiler_context) + shipped.flat_map(&:last)
           flags = PkgConfig.link_flags(libraries) + external.flat_map(&:last)
           flags.unshift(SANITIZE_FLAG) if @compiler.build == 'sanitized'
+          flags.unshift('-Wl,-no_warn_duplicate_libraries') if DARWIN
           (flags - unnecessary_link_flags).map { |flag| resolve_library_flag(flag) }.shelljoin
         end
 

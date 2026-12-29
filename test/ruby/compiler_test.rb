@@ -5,6 +5,16 @@ class CompilerTest < Minitest::Test
 
   parallelize_me!
 
+  def test_linker_preserves_repeated_libraries_and_silences_darwin_warning
+    Dir.mktmpdir do |dir|
+      stdout, stderr, status = run_cli('-d', 'cc-cmd', '-c', File.join(dir, 'app'), '-e', "ld_flags! '-lz -lz'")
+      assert status.success?, stderr
+      assert_equal 2, stdout.split.count { |flag| flag.end_with?('/zlib/libz.a') }
+      assert_equal RUBY_PLATFORM.include?('darwin'), stdout.include?('-Wl,-no_warn_duplicate_libraries')
+      refute_includes stderr, 'ignoring duplicate libraries'
+    end
+  end
+
   def test_compiler_exits_before_the_application_runs
     code = <<~'RUBY'
       define_macro! 'compiler_pid!' do |call|
