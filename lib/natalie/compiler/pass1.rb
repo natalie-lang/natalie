@@ -532,8 +532,12 @@ module Natalie
         instructions
       end
 
+      NO_CALL_ARGS = { argc: 0, args_array_on_stack: false, has_keyword_hash: false, forward_args: false }.freeze
+
       def transform_call_args(arguments, forward_args:, instructions:)
-        args = arguments&.arguments || []
+        return NO_CALL_ARGS unless arguments
+
+        args = arguments.arguments
         args = args[0...-1] if forward_args
         emit_call_args(args, forward_args:, instructions:)
       end
@@ -1716,7 +1720,7 @@ module Natalie
       def transform_zsuper_arguments(location, instructions:)
         parameters = @def_parameters_stack&.last
         return nil if parameters.nil? || parameters == :forward
-        return emit_call_args([], forward_args: false, instructions:) if parameters == :none
+        return NO_CALL_ARGS if parameters == :none
 
         read = ->(name) { Prism::LocalVariableReadNode.new(nil, nil, location, 0, name, 0) }
         args = []
