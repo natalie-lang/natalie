@@ -136,6 +136,11 @@ jobs:
               otool -L "$root/bin/natalie" > dependencies.log
               if grep -E 'libLLVM|/nix/store/' dependencies.log; then exit 1; fi
             done
+            if grep -E '^link .*-L/' "$prefix/libexec/natalie/build/stdlib/lib/openssl.natext"; then exit 1; fi
+            echo 'require "openssl"' > demo.rb
+            natalie -c demo demo.rb 2>&1 | tee demo.log
+            if grep -E 'search path .* not found' demo.log; then exit 1; fi
+            ./demo
             NAT_LD_FLAGS=-Wl,-t natalie --disable-gems -e 'puts 42' > link.log 2>&1
             grep -F '/libnatalie_base.dylib' link.log
             echo "REPL_VALUE = 40" > preload.rb
