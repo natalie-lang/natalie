@@ -84,6 +84,14 @@ bin/natalie -c hello examples/hello.rb
 ./hello
 ```
 
+By default, `-c` embeds the Natalie runtime but uses dynamic linking for most libraries.
+Use `--static-nolibc` on Linux or macOS to link third-party libraries statically while keeping system libraries dynamic.
+Use `--static` (Linux only) to build a fully static binary.
+
+```sh
+bin/natalie --static-nolibc -c hello examples/hello.rb
+```
+
 **Install a gem into the `.gem` directory:**
 
 ```sh

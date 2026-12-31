@@ -88,6 +88,14 @@ class Natalie::CLI
           options[:expecting_script] = true
         end
 
+        opts.on('--static', 'Link the executable statically (Linux only, requires -c)') do
+          options[:static_executable] = true
+        end
+
+        opts.on('--static-nolibc', 'Link third-party libraries statically (Linux and macOS, requires -c)') do
+          options[:static_nolibc] = true
+        end
+
         opts.on('-r library', 'Require the library before executing your script') do |library|
           options[:require] << library
         end
@@ -182,6 +190,20 @@ class Natalie::CLI
       positional << argument
     end
     argv.unshift(*positional)
+
+    if options[:static_executable] || options[:static_nolibc]
+      if options[:static_executable] && options[:static_nolibc]
+        abort '--static and --static-nolibc are mutually exclusive'
+      end
+      flag = options[:static_executable] ? '--static' : '--static-nolibc'
+      unless RUBY_PLATFORM.include?('linux')
+        abort '--static is only supported on Linux' if options[:static_executable]
+        abort '--static-nolibc is only supported on Linux and macOS' unless RUBY_PLATFORM.include?('darwin')
+      end
+      unless options[:compile] && options.fetch(:compilation_type, 'executable') == 'executable'
+        abort "#{flag} requires -c or --compile with executable output"
+      end
+    end
 
     options[:build] = build_setting
     new(options, argv).run

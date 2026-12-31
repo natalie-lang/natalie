@@ -88,6 +88,13 @@ class PackageNatalie
         end
       end
       copy_library(path, filename)
+
+      archive = "lib#{name}.a"
+      directories = ENV.fetch('NAT_STATIC_LIBDIRS', '').split(File::PATH_SEPARATOR) + [libdir, File.dirname(path)]
+      source = directories.map { |dir| File.join(dir, archive) }.find { |file| File.file?(file) }
+      raise "Cannot locate #{archive} for #{package} in #{directories.join(', ')}" unless source
+
+      FileUtils.cp(source, @native)
     end
     headers.each do |name|
       sources = include_paths.map { |directory| File.join(directory, name) }.select { |path| File.exist?(path) }
@@ -184,7 +191,10 @@ class PackageNatalie
     end
     flags.concat(['--set-soname', File.basename(destination)]) if destination.start_with?("#{@native}/")
     rpath = File.join('$ORIGIN', relative_path(@native, File.dirname(destination)))
-    command('patchelf', *flags, '--set-rpath', rpath, destination)
+    # Debian 12's patchelf 0.14 can corrupt RUNPATH when growing NEEDED
+    # entries and the search path in the same invocation.
+    command('patchelf', *flags, destination) unless flags.empty?
+    command('patchelf', '--set-rpath', rpath, destination)
   end
 
   def relocate_mach_o(source, destination)
