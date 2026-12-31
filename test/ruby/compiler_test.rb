@@ -15,6 +15,73 @@ class CompilerTest < Minitest::Test
     end
   end
 
+  def test_linux_executable_linkage
+    skip unless RUBY_PLATFORM.include?('linux')
+
+    Dir.mktmpdir do |dir|
+      executable = File.join(dir, 'program')
+      [%w[-c], %w[--compile], %w[--static -c], %w[--static --compile]].each do |options|
+        _, stderr, status = run_cli(*options, executable, '-e', 'puts 42')
+        assert status.success?, stderr
+        headers, stderr, status = Open3.capture3('readelf', '-l', '-d', executable)
+        assert status.success?, stderr
+        dynamic = !options.include?('--static')
+        assert_equal dynamic, headers.include?('INTERP')
+        assert_equal dynamic, headers.include?('(NEEDED)')
+        stdout, stderr, status = Open3.capture3(executable)
+        assert status.success?, stderr
+        assert_equal "42\n", stdout
+      end
+    end
+  end
+
+  def test_macos_rejects_fully_static_linking
+    skip unless RUBY_PLATFORM.include?('darwin')
+
+    _, stderr, status = run_cli('--static', '-c', 'unused', '-e', 'nil')
+    refute status.success?
+    assert_includes stderr, '--static is only supported on Linux'
+  end
+
+  def test_static_nolibc_embeds_native_dependencies
+    skip unless RUBY_PLATFORM.match?(/linux|darwin/)
+
+    macos = RUBY_PLATFORM.include?('darwin')
+    inspect_command = macos ? %w[otool -L] : %w[readelf -d]
+
+    Dir.mktmpdir do |dir|
+      executable = File.join(dir, 'program')
+      code = 'require "ffi"; p FFI::MemoryPointer.new(:char, 1, true).read_string(1).bytes'
+      [[], ['--static-nolibc']].each do |flags|
+        _, stderr, status = run_cli('--compile', executable, *flags, '-e', code)
+        assert status.success?, stderr
+        headers, stderr, status = Open3.capture3(*inspect_command, executable)
+        assert status.success?, stderr
+        assert_includes headers, macos ? '/usr/lib/libSystem.' : '[libc.so.6]'
+        assert_equal flags.empty?, headers.include?(macos ? '/libffi.' : '[libffi.so')
+        stdout, stderr, status = Open3.capture3(executable)
+        assert status.success?, stderr
+        assert_equal "[0]\n", stdout
+      end
+    end
+  end
+
+  def test_static_flags_are_mutually_exclusive
+    _, stderr, status = run_cli('--static', '--static-nolibc', '-c', 'unused', '-e', 'nil')
+    refute status.success?
+    assert_includes stderr, '--static and --static-nolibc are mutually exclusive'
+  end
+
+  def test_static_requires_executable_output
+    skip unless RUBY_PLATFORM.include?('linux')
+
+    [[], %w[--compilation-type=object -c unused.o], %w[--compilation-type=shared-object -c unused.so]].each do |args|
+      _, stderr, status = run_cli('--static', *args, '-e', 'puts 42')
+      refute status.success?
+      assert_includes stderr, '--static requires -c or --compile with executable output'
+    end
+  end
+
   def test_compiler_exits_before_the_application_runs
     code = <<~'RUBY'
       define_macro! 'compiler_pid!' do |call|

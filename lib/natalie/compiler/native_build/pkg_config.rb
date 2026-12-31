@@ -19,7 +19,7 @@ module Natalie
           PACKAGES.flat_map { |package, flags| (flags & libraries).empty? ? [] : query(package, '--cflags') }
         end
 
-        def self.link_flags(libraries)
+        def self.link_flags(libraries, static: false)
           expanded = {}
           flags =
             libraries.flat_map do |flag|
@@ -28,14 +28,16 @@ module Natalie
               next [] if expanded[package]
 
               expanded[package] = true
-              query(package, '--libs')
+              query(package, '--libs', static: static)
             end
           return flags if expanded.empty? || !File.directory?(Layout::NATIVE_DIR)
+
+          return "-L#{Layout::NATIVE_DIR}", *flags if static
 
           ["-L#{Layout::NATIVE_DIR}", '-Xlinker', '-rpath', '-Xlinker', Layout::NATIVE_DIR, *flags]
         end
 
-        def self.query(package, option, split: true)
+        def self.query(package, option, split: true, static: false)
           if File.directory?(Layout::NATIVE_DIR)
             return '-I', File.join(Layout::NATIVE_DIR, 'include') if option == '--cflags'
 
@@ -43,7 +45,7 @@ module Natalie
           end
 
           tool = ENV.fetch('PKG_CONFIG', 'pkg-config')
-          result = `#{[tool, option, package].shelljoin} 2>&1`.strip
+          result = `#{[tool, ('--static' if static), option, package].compact.shelljoin} 2>&1`.strip
           return split ? Shellwords.split(result) : result if $?.success?
 
           default_paths = `#{[tool, '--variable=pc_path', 'pkg-config'].shelljoin} 2>/dev/null`.strip

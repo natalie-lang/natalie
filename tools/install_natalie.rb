@@ -158,13 +158,18 @@ module InstallNatalie
         installed = File.join(directory, path.delete_prefix("#{root}/"))
         manifest['inputs'][path] = Digest::SHA256.file(installed).hexdigest
       end
-    manifest.fetch('archives').each_value { |flags| flags.reject! { |flag| flag.start_with?('-L') } }
+    manifest.fetch('archives').each_value { |flags| flags.reject! { |flag| build_path_flag?(flag) } }
     json = JSON.generate(manifest).gsub(JSON.generate("#{root}/")[1...-1], '@NATALIE_ROOT@/')
     File.write(File.join(directory, cache, 'manifest.json'), json)
   end
 
+  # Installed extensions use build/native. Build machine search paths can
+  # otherwise select an incompatible libc ahead of the user's toolchain.
+  def build_path_flag?(flag)
+    flag.start_with?('-L', '-Wl,-rpath,', '-Wl,-rpath=')
+  end
+
   def clean_gem_link_flags(directory)
-    # Installed extensions use the libraries bundled in build/native.
     Dir
       .glob(File.join(directory, 'build/{stdlib/lib,bundled-gems/extensions}/**/*.natext'))
       .each do |manifest|
@@ -174,7 +179,7 @@ module InstallNatalie
             .filter_map do |line|
               next line unless line.start_with?('link ')
 
-              flags = Shellwords.split(line.delete_prefix('link ')).reject { |flag| flag.start_with?('-L') }
+              flags = Shellwords.split(line.delete_prefix('link ')).reject { |flag| build_path_flag?(flag) }
               "link #{flags.shelljoin}\n" unless flags.empty?
             end
         File.write(manifest, lines.join)

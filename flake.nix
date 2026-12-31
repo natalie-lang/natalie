@@ -58,8 +58,14 @@
           NAT_STREE = "${pkgs.rubyPackages_4_0.syntax_tree}/bin/stree";
           SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
           NAT_LLVM_LIBRARY = "${pkgs.llvmPackages.llvm.lib}/lib/libLLVM${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+          NAT_STATIC_LIBC_DIR = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "${pkgs.glibc.static}/lib";
+          NAT_STATIC_LIBDIRS = pkgs.lib.makeLibraryPath (with pkgs; [
+            (openssl.override { static = true; })
+            (libffi.overrideAttrs { dontDisableStatic = true; })
+            (libyaml.overrideAttrs { dontDisableStatic = true; })
+          ]);
           # Native inputs for the host linker when packaging outside the Nix ABI.
-          NAT_PACKAGE_LIBDIRS = pkgs.lib.makeLibraryPath (with pkgs; lib.optionals stdenv.hostPlatform.isLinux [
+          NAT_PACKAGE_LIBDIRS = pkgs.lib.makeLibraryPath (with pkgs; [
             stdenv.cc.cc.lib libffi libyaml openssl zlib libxml2
           ]);
           # The ffi-clang gem that ext/tm's doc-comment tests use loads this.

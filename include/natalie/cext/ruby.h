@@ -3,6 +3,7 @@
 
 #include "../../natalie_c_extension.h"
 #include "ruby/config.h"
+#include "ruby/missing.h"
 #include "ruby/st.h"
 #include <assert.h>
 #include <ctype.h>

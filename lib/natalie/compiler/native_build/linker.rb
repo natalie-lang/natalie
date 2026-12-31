@@ -42,6 +42,7 @@ module Natalie
         def link_command(inputs)
           [
             cc,
+            static_link_flags.shelljoin,
             LIB_PATHS.map { |path| "-L #{path.shellescape}" }.join(' '),
             shared_link_flags.join(' '),
             inputs,
@@ -78,6 +79,23 @@ module Natalie
           ENV['CC'] || 'cc'
         end
 
+        def static_dependencies?
+          @compiler.options[:static_executable] || @compiler.options[:static_nolibc]
+        end
+
+        def static_link_flags
+          return [] if DARWIN || !static_dependencies?
+
+          paths = ENV.fetch('NAT_STATIC_LIBDIRS', '').split(File::PATH_SEPARATOR)
+          if @compiler.options[:static_executable]
+            paths << ENV['NAT_STATIC_LIBC_DIR'] if ENV['NAT_STATIC_LIBC_DIR']
+            mode = '-static'
+          else
+            mode = '-static-libgcc'
+          end
+          [mode, *paths.map { |path| "-L#{path}" }]
+        end
+
         def shared_link_flags
           return [] unless @compiler.repl? || @compiler.compilation_type == 'shared-object'
 
@@ -90,16 +108,50 @@ module Natalie
           shipped_roots = %w[stdlib/lib bundled-gems/extensions].map { |path| File.join(BUILD_DIR, path, '') }
           shipped, external = gem_extensions.partition { |path, _| path.start_with?(*shipped_roots) }
           libraries = PkgConfig.libraries(@compiler_context) + shipped.flat_map(&:last)
-          flags = PkgConfig.link_flags(libraries) + external.flat_map(&:last)
+          flags = PkgConfig.link_flags(libraries, static: static_dependencies?) + external.flat_map(&:last)
           flags.unshift(SANITIZE_FLAG) if @compiler.build == 'sanitized'
           flags.unshift('-Wl,-no_warn_duplicate_libraries') if DARWIN
-          (flags - unnecessary_link_flags).map { |flag| resolve_library_flag(flag) }.shelljoin
+          paths = darwin_archive_paths(flags) if DARWIN && @compiler.options[:static_nolibc]
+          (flags - unnecessary_link_flags).map { |flag| resolve_library_flag(flag, paths) }.shelljoin
         end
 
-        def resolve_library_flag(flag)
+        def darwin_archive_paths(flags)
+          paths = ENV.fetch('NAT_STATIC_LIBDIRS', '').split(File::PATH_SEPARATOR) + LIB_PATHS
+          flags.each_with_index do |flag, index|
+            next unless flag.start_with?('-L')
+
+            paths << (flag == '-L' ? flags[index + 1] : flag[2..])
+          end
+          paths.compact + ENV.fetch('LIBRARY_PATH', '').split(File::PATH_SEPARATOR)
+        end
+
+        DARWIN_SYSTEM_FLAGS = %w[-lSystem -lc++ -lobjc -liconv -lncurses -lc -lm -lresolv -lutil].freeze
+
+        def darwin_archive(flag, paths)
+          return flag if DARWIN_SYSTEM_FLAGS.include?(flag)
+
+          archive = "lib#{flag[2..]}.a"
+          paths.each do |path|
+            file = File.join(path, archive)
+            return file if File.file?(file)
+          end
+          raise CompileError, "Cannot locate #{archive} for --static-nolibc in #{paths.join(', ')}"
+        end
+
+        # Leave glibc and its companion libraries to the system linker.
+        GLIBC_FLAGS = %w[-lc -lm -lmvec -ldl -lpthread -lrt -lresolv -lanl -lutil].freeze
+
+        def resolve_library_flag(flag, paths)
           if flag == '-lz' && @compiler.compilation_type == 'executable' && !@compiler.dynamic_linking?
             # The bundled shared zlib uses its configured installation path.
             File.join(BUILD_DIR, 'zlib/libz.a')
+          elsif @compiler.options[:static_nolibc] && flag.start_with?('-l') && !flag.start_with?('-l:')
+            return darwin_archive(flag, paths) if DARWIN
+            return flag if GLIBC_FLAGS.include?(flag)
+
+            # Search the normal -L paths for the archive without changing
+            # linker state for subsequent system libraries.
+            "-l:lib#{flag[2..]}.a"
           else
             flag
           end

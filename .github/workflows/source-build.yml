@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -66,19 +66,18 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: "4.0"
-      - name: Install Ubuntu dependencies
+      - name: Prepare Linux release toolchain
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential git pkg-config patchelf llvm-18-dev libssl-dev libffi-dev libyaml-dev libxml2-dev libzstd-dev libedit-dev
-          echo LLVM_CONFIG=llvm-config-18 >> "$GITHUB_ENV"
+        run: docker build -t natalie-release - < tools/linux-release.Dockerfile
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
+          echo "MACOSX_DEPLOYMENT_TARGET=15.0" >> "$GITHUB_ENV"
           brew install llvm pkgconf openssl@3 libffi libyaml zstd
           echo "LLVM_CONFIG=$(brew --prefix llvm)/bin/llvm-config" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix libffi)/lib/pkgconfig:$(brew --prefix libyaml)/lib/pkgconfig:$(brew --prefix zstd)/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
       - name: Select stable Rust
+        if: runner.os == 'macOS'
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
@@ -91,10 +90,18 @@ jobs:
           echo "ARCHIVE=$name" >> "$GITHUB_ENV"
       - name: Build and install from source
         run: |
-          rake install PREFIX="$RUNNER_TEMP/Natalie Test" BINDIR="$RUNNER_TEMP/bin"
-          test "$(readlink "$RUNNER_TEMP/bin/natalie")" = "$RUNNER_TEMP/Natalie Test/bin/natalie"
-          test "$(readlink "$RUNNER_TEMP/bin/natalie-gem")" = "$RUNNER_TEMP/Natalie Test/bin/natalie-gem"
-          rake package OUTPUT="$RUNNER_TEMP/${{ env.ARCHIVE }}.tar.gz"
+          runner=()
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            runner=(docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp
+              -e NAT_BUILD_DATE -e NAT_NIGHTLY -e SKIP_SUBMODULE_UPDATE=1
+              -v "$PWD:/src" -w /src -v "$RUNNER_TEMP/release:$RUNNER_TEMP/release" natalie-release)
+          fi
+          mkdir -p "$RUNNER_TEMP/release"
+          "${runner[@]}" rake install PREFIX="$RUNNER_TEMP/release/Natalie Test" BINDIR="$RUNNER_TEMP/release/bin"
+          test "$(readlink "$RUNNER_TEMP/release/bin/natalie")" = "$RUNNER_TEMP/release/Natalie Test/bin/natalie"
+          test "$(readlink "$RUNNER_TEMP/release/bin/natalie-gem")" = "$RUNNER_TEMP/release/Natalie Test/bin/natalie-gem"
+          "${runner[@]}" rake package OUTPUT="$RUNNER_TEMP/release/$ARCHIVE.tar.gz"
+          mv "$RUNNER_TEMP/release/$ARCHIVE.tar.gz" "$RUNNER_TEMP/"
           mv build "$RUNNER_TEMP/source-build"
       - name: Run the compiler and gem installer from the release tarball
         run: |
@@ -122,15 +129,15 @@ jobs:
             [[ $number != *-nightly ]]
           fi
           test "$version" = "Natalie $number ($NAT_BUILD_DATE revision ${GITHUB_SHA:0:9}) [$PLATFORM]"
-          CC=/nonexistent "$RUNNER_TEMP/bin/natalie-gem" --version
+          CC=/nonexistent "$RUNNER_TEMP/release/bin/natalie-gem" --version
           CC=/nonexistent natalie-gem --version
-          CC=/nonexistent "$RUNNER_TEMP/bin/natalie-bundle" --version
+          CC=/nonexistent "$RUNNER_TEMP/release/bin/natalie-bundle" --version
           "$prefix/bin/natalie-bundler" init
           "$prefix/bin/natalie-bundle" check
           grep -q 'BUNDLED WITH' Gemfile.lock
           test "$(natalie --disable-gems -e 'puts RbConfig.ruby')" = "$(cd "$prefix/bin" && pwd -P)/natalie"
           if [[ $RUNNER_OS == macOS ]]; then
-            for root in "$RUNNER_TEMP/Natalie Test" "$prefix"; do
+            for root in "$RUNNER_TEMP/release/Natalie Test" "$prefix"; do
               test -z "$(find "$root" -name 'libLLVM*.dylib')"
               nm -gU "$root/bin/natalie" | grep ' _LLVMContextCreate$'
               otool -L "$root/bin/natalie" > dependencies.log
@@ -200,6 +207,23 @@ jobs:
           test "$output" = 64
           grep -q '^hit' cache.log
           natalie -c app app.rb
+          natalie --static-nolibc -c mostly-static-app app.rb
+          test "$(./mostly-static-app)" = 64
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            readelf -l app | grep INTERP
+            if grep -E '^link .*(-L/|-Wl,-rpath[,=]/)' "$prefix/libexec/natalie/build/stdlib/lib/openssl.natext"; then exit 1; fi
+            readelf -d mostly-static-app > headers.log
+            grep -F '[libc.so.6]' headers.log
+            if grep -E 'lib(ssl|crypto|yaml|ffi|z)[.-]' headers.log; then exit 1; fi
+            natalie --static -c static-app app.rb
+            readelf -l -d static-app > headers.log
+            if grep -E 'INTERP|NEEDED' headers.log; then exit 1; fi
+            test "$(./static-app)" = 64
+          else
+            otool -L mostly-static-app > headers.log
+            grep -F '/usr/lib/libSystem.' headers.log
+            if tail -n +2 headers.log | grep -Ev '^[[:space:]]+(/usr/lib/|/System/Library/)'; then exit 1; fi
+          fi
           mv "$XDG_DATA_HOME/natalie/gems" "$XDG_DATA_HOME/natalie/gems-away"
           output=$(./app)
           echo "Standalone app output: $output"
@@ -207,12 +231,24 @@ jobs:
       - name: Verify Linux release with only a system C toolchain
         if: runner.os == 'Linux'
         run: |
-          docker run --rm -v "$RUNNER_TEMP/Extracted Release/natalie:/opt/natalie:ro" ubuntu:24.04 bash -eu -c '
+          docker run --rm -v "$RUNNER_TEMP/Extracted Release/natalie:/opt/natalie:ro" debian:12-slim bash -eu -c '
             apt-get update -qq
             apt-get install -y --no-install-recommends build-essential
             export PATH=/opt/natalie/bin:$PATH
             cd /tmp
             test ! -e /opt/natalie/libexec/natalie/build/native/libLLVM.so
+            ldd "$(realpath /opt/natalie/bin/natalie)" | grep "libffi.* => /opt/natalie/"
+            cc -I/opt/natalie/libexec/natalie/include/natalie/cext -x c -o copy-test - <<EOF
+          #include <ruby.h>
+          #include <assert.h>
+          int main(void) {
+              char buf[4] = "old";
+              assert(strlcpy(buf, "ab", 0) == 2 && !strcmp(buf, "old"));
+              assert(strlcpy(buf, "abcd", sizeof buf) == 4 && !strcmp(buf, "abc"));
+              assert(strlcpy(buf, "ok", sizeof buf) == 2 && !strcmp(buf, "ok"));
+          }
+          EOF
+            ./copy-test
             nm -D --defined-only /opt/natalie/bin/natalie | grep " LLVMContextCreate$"
             echo "puts Math.cosh(0)" > hello.rb
             test "$(natalie hello.rb)" = 1.0
@@ -221,6 +257,11 @@ jobs:
             result=$(printf "a = REPL_VALUE\na + 2\n" | natalie -I. -rpreload)
             test "$result" = "$(printf "40\n42")"
             natalie -c hello hello.rb
+            readelf -l hello | grep INTERP
+            test "$(./hello)" = 1.0
+            natalie --static --compile hello hello.rb
+            readelf -l -d hello > headers.log
+            if grep -E "INTERP|NEEDED" headers.log; then exit 1; fi
             test "$(./hello)" = 1.0
             natalie-gem --version
             natalie-bundle --version
