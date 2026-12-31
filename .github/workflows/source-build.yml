@@ -57,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -249,7 +249,7 @@ jobs:
           BUILD_DATE: ${{ needs.prepare.outputs.date }}
         run: |
           archives=(natalie-nightly-*.tar.gz)
-          test "${#archives[@]}" = 2
+          test "${#archives[@]}" = 3
           title="Nightly Build ($BUILD_DATE)"
           notes="Built on $BUILD_DATE UTC from $GITHUB_SERVER_URL/$GH_REPO/commit/$GITHUB_SHA"
           if gh release view nightly >/dev/null; then
